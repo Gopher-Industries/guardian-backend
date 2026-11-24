@@ -6,6 +6,7 @@ const Patient = require('../models/Patient');
 const PatientLog = require('../models/PatientLog');
 const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
+const { USER_DIRECTORY_FIELDS } = require('../utils/userFields');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -378,7 +379,7 @@ exports.getAllCaretakers = async (req, res) => {
     const [total, caretakers] = await Promise.all([
   User.countDocuments(filter),
   User.find(filter)
-    .select("-password_hash -__v")
+    .select(USER_DIRECTORY_FIELDS)
     .populate("role", "name")
     .populate("assignedPatients", "fullname gender dateOfBirth")
     .sort(sort)

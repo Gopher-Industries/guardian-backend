@@ -5,6 +5,7 @@ const User = require('../models/User');
 const Role = require('../models/Role');
 const { ensureUserWithRole } = require('../services/userService');
 const { findAdminOrg, addUserToOrgStaff, removeUserFromOrgStaff } = require('../services/orgService');
+const { USER_ADMIN_LIST_FIELDS } = require('../utils/userFields');
 
 /**
  * @swagger
@@ -166,7 +167,7 @@ exports.listStaff = async (req, res) => {
 
     const [staff, total] = await Promise.all([
       User.find(filter)
-        .select('-password_hash -__v')
+        .select(USER_ADMIN_LIST_FIELDS)
         .populate('role', 'name')
         .populate('organization', 'name')
         .sort({ fullname: 1 })
@@ -319,7 +320,7 @@ exports.getPendingStaffRegistrations = async (req, res) => {
       organization: org._id,
       approvalStatus: 'pending'
     })
-      .select('-password_hash -__v')
+      .select(USER_ADMIN_LIST_FIELDS)
       .populate('role', 'name')
       .populate('organization', 'name')
       .sort({ created_at: -1 })

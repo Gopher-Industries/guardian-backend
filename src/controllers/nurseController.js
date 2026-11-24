@@ -3,6 +3,7 @@ const Role = require('../models/Role');
 const Patient = require('../models/Patient'); // only for population types
 const Task = require('../models/Task'); // only for dashboard summary
 const PatientLog = require('../models/PatientLog'); // only for population types
+const { USER_DIRECTORY_FIELDS } = require('../utils/userFields');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -80,7 +81,7 @@ exports.getAllNurses = async (req, res) => {
 
     const [nurses, total] = await Promise.all([
       User.find(filter)
-        .select('-password_hash -__v')
+        .select(USER_DIRECTORY_FIELDS)
         .populate('role', 'name')
         .populate('assignedPatients', 'fullname gender dateOfBirth')
         .sort({ fullname: 1 })
