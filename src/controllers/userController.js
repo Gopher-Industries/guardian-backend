@@ -364,10 +364,6 @@ exports.sendOTP = async (req, res) => {
  *         description: Internal server error. Error processing the request.
  */
 exports.verifyOTP = async (req, res) => {
-    // Temporary bypass for OTP verification
-    return res.status(200).json({ message: 'OTP verification bypassed for testing.' });
-
-    // Original OTP verification logic (inactive due to testing)
   const { email, otp } = req.body;
 
   if (!email || !otp) {
@@ -375,17 +371,16 @@ exports.verifyOTP = async (req, res) => {
   }
 
   try {
-    // Find the OTP record in the database
-    const otpRecord = await OTP.findOne({ email, otp });
+    const cutoff = new Date(Date.now() - 5 * 60 * 1000);
+    const otpRecord = await OTP.findOneAndDelete({
+      email,
+      otp,
+      createdAt: { $gt: cutoff }
+    });
 
-    // If no record is found, OTP is invalid or expired
     if (!otpRecord) {
       return res.status(400).json({ error: 'Invalid or expired OTP' });
     }
-
-    // Remove the OTP entry after successful verification
-    await OTP.deleteOne({ _id: otpRecord._id });
-
     res.status(200).json({ message: 'OTP verified successfully' });
   } catch (error) {
     console.error('Error verifying OTP:', error);
