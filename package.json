@@ -44,6 +44,7 @@
     "start": "nodemon src/server.js",
     "dev": "nodemon src/app.js",
     "test": "NODE_ENV=test mocha 'src/test/**/*.cjs' --recursive --exit",
+    "test:security": "node --test --test-reporter=spec src/security-tests/*.test.cjs",
     "test:coverage": "NODE_ENV=test nyc mocha 'src/test/**/*.cjs' --recursive --exit",
     "coverage:check": "NODE_ENV=test nyc --check-coverage --branches 65 --lines 79 --functions 80 --statements 77 mocha 'src/test/**/*.cjs' --recursive --exit",
     "test:email": "NODE_ENV=test mocha 'src/test/emailFlow.cjs' 'src/test/emailApiNoDb.cjs' --exit",

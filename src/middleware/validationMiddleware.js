@@ -4,7 +4,11 @@ const registerSchema = Joi.object({
   fullname: Joi.string().min(3).max(30).required(),
   email: Joi.string().email().required(),
   password: Joi.string().min(6).required(),
-  role: Joi.string(),
+  role: Joi.string()
+  .trim()
+  .lowercase()
+  .valid('nurse', 'caretaker', 'doctor')
+  .required(),
 
   phone: Joi.string().optional(),
   organizationId: Joi.string().optional(),
@@ -32,10 +36,11 @@ const loginSchema = Joi.object({
 
 const validationMiddleware = (schema) => {
   return (req, res, next) => {
-    const { error } = schema.validate(req.body);
+    const { error, value } = schema.validate(req.body);
     if (error) {
       return res.status(400).json({ error: error.details[0].message });
     }
+    req.body = value;
     next();
   };
 };

@@ -54,23 +54,53 @@ describe('auth controller flow', function () {
   });
   after(disconnectTestDb);
 
-  it('covers registration validation branches and no-role success path', async () => {
+  it('rejects invalid registration details and missing roles', async () => {
     let res = makeRes();
     await userController.registerUser({ body: {} }, res);
     expect(res.statusCode).to.equal(400);
 
     res = makeRes();
-    await userController.registerUser({ body: { fullname: 'Bad Email', email: 'bad-email', password: DEFAULT_PASSWORD } }, res);
+    await userController.registerUser({
+      body: {
+        fullname: 'Bad Email',
+        email: 'bad-email',
+        password: DEFAULT_PASSWORD,
+        role: 'nurse'
+      }
+    }, res);
     expect(res.statusCode).to.equal(400);
+    expect(res.body.error).to.equal('Invalid email format.');
 
     res = makeRes();
-    await userController.registerUser({ body: { fullname: 'Short Password', email: 'short@example.com', password: '123' } }, res);
+    await userController.registerUser({
+      body: {
+        fullname: 'Short Password',
+        email: 'short@example.com',
+        password: '123',
+        role: 'nurse'
+      }
+    }, res);
     expect(res.statusCode).to.equal(400);
+    expect(res.body.error).to.equal(
+      'Password must be at least 6 characters long.'
+    );
 
     res = makeRes();
-    await userController.registerUser({ body: { fullname: 'No Role User', email: 'norole@example.com', password: DEFAULT_PASSWORD } }, res);
-    expect(res.statusCode).to.equal(201);
-    expect(res.body.user.email).to.equal('norole@example.com');
+    await userController.registerUser({
+      body: {
+        fullname: 'No Role User',
+        email: 'norole@example.com',
+        password: DEFAULT_PASSWORD
+      }
+    }, res);
+    expect(res.statusCode).to.equal(400);
+    expect(res.body.error).to.equal('A registration role is required');
+    expect(res.body.token).to.equal(undefined);
+
+    const savedUser = await User.findOne({
+      email: 'norole@example.com'
+    });
+    expect(savedUser).to.equal(null);
   });
 
   it('covers login missing user, locked account and password-expiry reminder paths', async () => {

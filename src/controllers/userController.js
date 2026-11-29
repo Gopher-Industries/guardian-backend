@@ -5,6 +5,7 @@ const Role = require('../models/Role');
 const normalizeName = require("../utils/normalizeName");
 const { OTP, generateOTP } = require("../models/otp");
 const { sendPasswordResetEmail, sendPinCodeVerificationEmail } = require('../utils/mailer');
+const { isValidObjectId } = require('mongoose');
 
 /**
  * @swagger
@@ -49,18 +50,28 @@ exports.registerUser = async (req, res) => {
       });
     }
 
-    var userRole;
+    const publicRegistrationRoles = ['nurse', 'caretaker', 'doctor'];
 
-    var userRole;
+    if (typeof role !== 'string' || !role.trim()) {
+      return res.status(400).json({
+        error: 'A registration role is required'
+      });
+    }
 
-    if (role) {
-      userRole = await Role.findOne({ name: role.toLowerCase() });
+    const normalisedRole = role.trim().toLowerCase();
 
-      if (!userRole) {
-        return res.status(400).json({
-          error: role + ' is an invalid role'
-        });
-      }
+    if (!publicRegistrationRoles.includes(normalisedRole)) {
+      return res.status(400).json({
+        error: 'This role is not allowed for public registration'
+      });
+    }
+
+    const userRole = await Role.findOne({ name: normalisedRole });
+
+    if (!userRole) {
+      return res.status(400).json({
+        error: 'The requested role is not available'
+      });
     }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -225,6 +236,23 @@ exports.login = async (req, res) => {
       return res.status(400).json({ error: 'Incorrect email and password combination' });
     }
 
+    if (!user.role || !isValidObjectId(user.role)) {
+      return res.status(400).json({
+        error: 'Your account has a missing or invalid role. Please contact an administrator.'
+      });
+    }
+
+    const userRole = await Role.findOne({ _id: user.role });
+
+    if (
+      !userRole ||
+      typeof userRole.name !== 'string' ||
+      !userRole.name.trim()
+    ) {
+      return res.status(400).json({
+        error: 'Your account has a missing or invalid role. Please contact an administrator.'
+      });
+    }
     user.failedLoginAttempts = 0;
     await user.save();
 
@@ -240,8 +268,6 @@ exports.login = async (req, res) => {
     const timeDifference = currentDate.getTime() - lastChangeDate.getTime();
     const daysSinceLastChange = Math.floor(timeDifference / (1000 * 60 * 60 * 24));
     const daysRemaining = 90 - daysSinceLastChange;
-
-    const userRole = await Role.findOne({ _id: user.role });
 
     const userResponse = {
       id: user._id,
