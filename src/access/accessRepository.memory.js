@@ -252,6 +252,7 @@ function createMemoryRepository(seed = {}) {
 
     return {
       ...user,
+      organizationIds: user.organization ? [user.organization] : [],
       roleName: user.roleName,          // primary, for display and legacy callers
       roleNames: resolved.roleNames,    // effective set, union semantics
       capabilities: resolved.capabilities,
@@ -277,8 +278,14 @@ function createMemoryRepository(seed = {}) {
       .map((patient) => patient.id);
   }
 
-  async function getAllPatientIds() {
-    return [...store.patients.keys()];
+  async function getAllPatientIds({ organizationIds = [] } = {}) {
+    return [...store.patients.values()]
+      .filter((patient) =>
+        organizationIds.length
+          ? organizationIds.includes(patient.organization)
+          : !patient.organization
+      )
+      .map((patient) => patient.id);
   }
 
   async function getGrants({ subjectId, patientId }) {

@@ -555,7 +555,11 @@ exports.patientOverview = async (req, res) => {
     const org = await findAdminOrg(req.user._id, orgId);
     if (!org) return res.status(404).json({ message: 'Organization not found for admin' });
 
-    const patient = await Patient.findById(id)
+    // Retrieve the patient only if they belong to the organisation authorised for this administrator.
+    const patient = await Patient.findOne({
+      _id: id,
+      organization: org._id
+    })
       .populate('caretaker', 'fullname email')
       .populate('assignedNurses', 'fullname email')
       .populate('assignedDoctor', 'fullname email');
