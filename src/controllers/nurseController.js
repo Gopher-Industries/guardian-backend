@@ -77,7 +77,7 @@ exports.getAllNurses = async (req, res) => {
       ? { $or: [{ fullname: new RegExp(q, 'i') }, { email: new RegExp(q, 'i') }] }
       : {};
 
-    const filter = { role: nurseRole._id, ...textFilter };
+    const filter = { role: nurseRole._id, _id: { $in: req.scope.staffIds }, ...textFilter };
 
     const [nurses, total] = await Promise.all([
       User.find(filter)

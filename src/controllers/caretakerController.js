@@ -366,7 +366,7 @@ exports.getAllCaretakers = async (req, res) => {
       });
     }
 
-    const filter = { role: role._id };
+    const filter = { role: role._id, _id: { $in: req.scope.staffIds } };
 
     if (search) {
       filter.fullname = { $regex: search, $options: "i" };

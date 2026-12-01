@@ -182,7 +182,7 @@ exports.listStaff = async (req, res) => {
       pagination: { total, page: p, pages: Math.ceil(total / l), limit: l }
     });
   } catch (err) {
-    res.status(500).json({ message: 'Error listing staff', details: err.message });
+    res.status(err.status || 500).json({ message: 'Error listing staff', details: err.message });
   }
 };
 

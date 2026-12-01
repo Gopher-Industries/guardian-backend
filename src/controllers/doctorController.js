@@ -77,7 +77,7 @@ exports.listDoctors = async (req, res) => {
     const limit = asInt(req.query.limit, 20);
     const skip = (page - 1) * limit;
 
-    const q = { role: doctorRoleId };
+    const q = { role: doctorRoleId, _id: { $in: req.scope.staffIds } };
     if (search) {
       q.$or = [
         { fullname: { $regex: search, $options: 'i' } },

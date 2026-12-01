@@ -6,7 +6,7 @@ const chaiHttp = require('chai-http');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { createDashboardFixture, authHeader } = require('./helpers/fixtures.cjs');
+const { createDashboardFixture, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 
 chai.use(chaiHttp);
 const { expect } = chai;
@@ -124,6 +124,7 @@ describe('care team dashboard and daily report flow', function () {
 
   it('lists doctors and caretakers using authenticated directory routes', async () => {
     const fixture = await createDashboardFixture();
+    await createOrganization({ name: 'Directory Org', admin: fixture.admin, members: [fixture.doctor, fixture.caretaker] });
 
     const doctorsRes = await chai
       .request(app)
