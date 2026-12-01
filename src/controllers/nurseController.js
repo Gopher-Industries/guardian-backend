@@ -5,6 +5,7 @@ const Task = require('../models/Task'); // only for dashboard summary
 const PatientLog = require('../models/PatientLog'); // only for population types
 const { userListFields } = require('../utils/userFields');
 const escapeRegex = require('../utils/escapeRegex');
+const { resolveProfileAccess } = require('../utils/profileAccess');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -24,14 +25,17 @@ exports.getProfile = async (req, res) => {
     const query = nurseId ? { _id: nurseId } : email ? { email } : null;
     if (!query) return res.status(400).json({ error: 'Please provide either nurseId or email' });
 
-    const nurse = await User.findOne(query)
-      .select('-password_hash -__v')
-      .populate('role', 'name')
-      .populate('organization', 'name')
-      .populate('assignedPatients', 'fullname gender dateOfBirth')
-      .lean();
+    // Own profile, or a nurse in the caller's organisation (fields by role).
+    const access = await resolveProfileAccess(req, query, 'nurse');
+    if (!access) return res.status(404).json({ error: 'Nurse not found' });
 
-    if (!nurse) return res.status(404).json({ error: 'Nurse not found' });
+    let profileQuery = User.findById(access.userId).select(access.fields).populate('role', 'name');
+    if (access.details) {
+      profileQuery = profileQuery
+        .populate('organization', 'name')
+        .populate('assignedPatients', 'fullname gender dateOfBirth');
+    }
+    const nurse = await profileQuery.lean();
 
     res.status(200).json(nurse);
   } catch (error) {

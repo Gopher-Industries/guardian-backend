@@ -8,6 +8,7 @@ const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
 const { userListFields } = require('../utils/userFields');
 const escapeRegex = require('../utils/escapeRegex');
+const { resolveProfileAccess } = require('../utils/profileAccess');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -57,16 +58,19 @@ exports.getProfile = async (req, res) => {
         .json({ error: "Please provide either caretakerId or email" });
     }
 
-    const caretaker = await User.findOne(query)
-  .select("-password_hash -__v")
-  .populate("role", "name")
-  .populate("organization", "name")
-  .populate("assignedPatients", "fullname age gender")
-  .lean();
-
-    if (!caretaker) {
+    // Own profile, or a caretaker in the caller's organisation (fields by role).
+    const access = await resolveProfileAccess(req, query, "caretaker");
+    if (!access) {
       return res.status(404).json({ error: "Caretaker not found" });
     }
+
+    let profileQuery = User.findById(access.userId).select(access.fields).populate("role", "name");
+    if (access.details) {
+      profileQuery = profileQuery
+        .populate("organization", "name")
+        .populate("assignedPatients", "fullname age gender");
+    }
+    const caretaker = await profileQuery.lean();
 
     res.status(200).json(caretaker);
   } catch (error) {

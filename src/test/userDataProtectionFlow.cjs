@@ -308,4 +308,67 @@ describe('user data protection: staff lists and search (Task B)', function () {
       });
     });
   });
+
+  describe('single profile lookups (/nurse/profile, /caretaker/profile)', () => {
+    const profile = (url, query, user) => chai.request(app).get(url).query(query).set('Authorization', authHeader(user));
+
+    it('a user can still read their own full profile', async () => {
+      const res = await profile('/api/v1/nurse/profile', { email: 'nurse-alpha@test.local' }, a.nurse);
+      expect(res).to.have.status(200);
+      expect(res.body.email).to.equal('nurse-alpha@test.local');
+      expect(res.body).to.not.have.property('password_hash');
+    });
+
+    it('a freelance caretaker can still read their own profile', async () => {
+      const res = await profile('/api/v1/caretaker/profile', { caretakerId: String(freelancer._id) }, freelancer);
+      expect(res).to.have.status(200);
+    });
+
+    it('cannot read a nurse in another organisation, by email or by ID', async () => {
+      const byEmail = await profile('/api/v1/nurse/profile', { email: 'nurse-bravo@test.local' }, a.caretaker);
+      expect(byEmail).to.have.status(404);
+      expectNoSecrets(byEmail);
+
+      const byId = await profile('/api/v1/nurse/profile', { nurseId: String(b.nurse._id) }, a.caretaker);
+      expect(byId).to.have.status(404);
+      expectNoSecrets(byId);
+    });
+
+    it('cannot read a caretaker in another organisation', async () => {
+      const res = await profile('/api/v1/caretaker/profile', { caretakerId: String(b.caretaker._id) }, a.nurse);
+      expect(res).to.have.status(404);
+      expectNoSecrets(res);
+    });
+
+    it('cannot use a profile endpoint to read a user with a different role', async () => {
+      const viaNurse = await profile('/api/v1/nurse/profile', { email: 'admin-alpha@test.local' }, a.caretaker);
+      expect(viaNurse).to.have.status(404);
+      expectNoSecrets(viaNurse);
+
+      const viaCaretaker = await profile('/api/v1/caretaker/profile', { caretakerId: String(a.admin._id) }, a.nurse);
+      expect(viaCaretaker).to.have.status(404);
+      expectNoSecrets(viaCaretaker);
+    });
+
+    it('a non-admin gets only name, ID and role for a nurse in their organisation', async () => {
+      const res = await profile('/api/v1/nurse/profile', { nurseId: String(a.nurse._id) }, a.caretaker);
+      expect(res).to.have.status(200);
+      expectFieldsHidden([res.body], [...NEVER_RETURNED, ...ADMIN_ONLY]);
+      expectNoSecrets(res);
+    });
+
+    it('an admin gets staff details but no payroll for a caretaker in their organisation', async () => {
+      const res = await profile('/api/v1/caretaker/profile', { caretakerId: String(a.caretaker._id) }, a.admin);
+      expect(res).to.have.status(200);
+      expect(res.body).to.have.property('email');
+      expectFieldsHidden([res.body], NEVER_RETURNED);
+      expectNoSecrets(res);
+    });
+
+    it('a freelance caretaker cannot read anyone else', async () => {
+      const res = await profile('/api/v1/nurse/profile', { nurseId: String(a.nurse._id) }, freelancer);
+      expect(res).to.have.status(404);
+      expectNoSecrets(res);
+    });
+  });
 });
