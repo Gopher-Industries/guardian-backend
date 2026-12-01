@@ -3,7 +3,8 @@ const Role = require('../models/Role');
 const Patient = require('../models/Patient'); // only for population types
 const Task = require('../models/Task'); // only for dashboard summary
 const PatientLog = require('../models/PatientLog'); // only for population types
-const { USER_DIRECTORY_FIELDS } = require('../utils/userFields');
+const { userListFields } = require('../utils/userFields');
+const escapeRegex = require('../utils/escapeRegex');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -74,16 +75,16 @@ exports.getAllNurses = async (req, res) => {
     if (!nurseRole) return res.status(500).json({ error: 'Nurse role not seeded' });
 
     const textFilter = q
-      ? { $or: [{ fullname: new RegExp(q, 'i') }, { email: new RegExp(q, 'i') }] }
+      ? (req.scope.isAdmin ? { $or: [{ fullname: new RegExp(escapeRegex(q), 'i') }, { email: new RegExp(escapeRegex(q), 'i') }] } : { fullname: new RegExp(escapeRegex(q), 'i') })
       : {};
 
     const filter = { role: nurseRole._id, _id: { $in: req.scope.staffIds }, ...textFilter };
 
     const [nurses, total] = await Promise.all([
       User.find(filter)
-        .select(USER_DIRECTORY_FIELDS)
+        .select(userListFields(req.scope.isAdmin))
         .populate('role', 'name')
-        .populate('assignedPatients', 'fullname gender dateOfBirth')
+        .populate(req.scope.isAdmin ? { path: 'assignedPatients', select: 'fullname gender dateOfBirth' } : [])
         .sort({ fullname: 1 })
         .skip((parseInt(page) - 1) * parseInt(limit))
         .limit(parseInt(limit))

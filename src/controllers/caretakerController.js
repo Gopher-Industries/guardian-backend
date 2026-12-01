@@ -6,7 +6,8 @@ const Patient = require('../models/Patient');
 const PatientLog = require('../models/PatientLog');
 const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
-const { USER_DIRECTORY_FIELDS } = require('../utils/userFields');
+const { userListFields } = require('../utils/userFields');
+const escapeRegex = require('../utils/escapeRegex');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -357,7 +358,8 @@ exports.getAllCaretakers = async (req, res) => {
     );
     const skip = (page - 1) * limit;
 
-    const { search, email, sort = "-created_at" } = req.query;
+    const { search, email } = req.query;
+    const sort = ["fullname", "-fullname", "created_at", "-created_at"].includes(req.query.sort) ? req.query.sort : "-created_at";
 
     const role = await Role.findOne({ name: "caretaker" });
     if (!role) {
@@ -369,19 +371,19 @@ exports.getAllCaretakers = async (req, res) => {
     const filter = { role: role._id, _id: { $in: req.scope.staffIds } };
 
     if (search) {
-      filter.fullname = { $regex: search, $options: "i" };
+      filter.fullname = { $regex: escapeRegex(search), $options: "i" };
     }
 
-    if (email) {
-      filter.email = { $regex: email, $options: "i" };
+    if (email && req.scope.isAdmin) {
+      filter.email = { $regex: escapeRegex(email), $options: "i" };
     }
 
     const [total, caretakers] = await Promise.all([
   User.countDocuments(filter),
   User.find(filter)
-    .select(USER_DIRECTORY_FIELDS)
+    .select(userListFields(req.scope.isAdmin))
     .populate("role", "name")
-    .populate("assignedPatients", "fullname gender dateOfBirth")
+    .populate(req.scope.isAdmin ? { path: "assignedPatients", select: "fullname gender dateOfBirth" } : [])
     .sort(sort)
     .skip(skip)
     .limit(limit)

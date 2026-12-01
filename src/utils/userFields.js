@@ -3,13 +3,19 @@
 // login counters, approval history) stays hidden, including any new
 // field added to the User model later.
 
-// Staff directory views: nurse list, caretaker list.
-const USER_DIRECTORY_FIELDS = '_id fullname email role organization assignedPatients created_at updated_at';
+// Non-admins: only what is needed to show and pick a person.
+const USER_PUBLIC_FIELDS = '_id fullname role';
 
-// Admin staff management views: also needs contact number and approval status.
-const USER_ADMIN_LIST_FIELDS = '_id fullname email phone role organization approvalStatus created_at updated_at';
+// Admins, for staff in their own organisation: contact and staff details.
+const USER_ADMIN_LIST_FIELDS = '_id fullname email phone role organization approvalStatus assignedPatients created_at updated_at';
+
+// Picks the right list for the caller.
+function userListFields(isAdmin) {
+  return isAdmin ? USER_ADMIN_LIST_FIELDS : USER_PUBLIC_FIELDS;
+}
 
 module.exports = {
-  USER_DIRECTORY_FIELDS,
-  USER_ADMIN_LIST_FIELDS
+  USER_PUBLIC_FIELDS,
+  USER_ADMIN_LIST_FIELDS,
+  userListFields,
 };
