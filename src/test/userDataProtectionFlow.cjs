@@ -1,0 +1,311 @@
+/* eslint-disable no-unused-expressions */
+// Task B3: user data protection tests.
+//
+// Agreed rules for staff lists and search:
+// 1. Admins get staff details, but only for their own organisation.
+// 2. Non-admins get only name, ID and role, only for their own organisation.
+// 3. Email, phone and other sensitive details are admin-only.
+// 4. The organisation comes from the caller's account, not the request.
+// 5. Users without an organisation get no staff list.
+// Password hashes, payroll/bank details and internal fields are never returned.
+
+const chai = require('chai');
+const chaiHttp = require('chai-http');
+
+const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
+const { seedRoles, createUser, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
+const User = require('../models/User');
+
+chai.use(chaiHttp);
+const { expect } = chai;
+
+// doctorController caches role ids, which go stale after the test database
+// is wiped. Load a fresh copy of the app for each test
+// (same approach as doctorControllerFlow.cjs).
+function freshApp() {
+  ['../controllers/doctorController', '../routes/doctor', './helpers/testApp.cjs'].forEach((m) => {
+    delete require.cache[require.resolve(m)];
+  });
+  return require('./helpers/testApp.cjs')();
+}
+
+// Never returned to anyone by a list or search endpoint.
+const NEVER_RETURNED = [
+  'password_hash',
+  'taxFileNumber',
+  'superannuationFundName',
+  'superMemberNumber',
+  'bankAccountName',
+  'accountNumber',
+  'bsb',
+  'dateOfBirth',
+  'medicareProviderNumber',
+  'failedLoginAttempts',
+  'lastPasswordChange',
+  'approvedBy',
+  'approvedAt',
+  'rejectedBy',
+  'rejectedAt',
+  'rejectionReason',
+  'deactivatedBy',
+  'deactivatedAt',
+  '__v',
+];
+
+// Admin-only: never returned to non-admins.
+const ADMIN_ONLY = ['email', 'phone', 'organization', 'approvalStatus', 'assignedPatients', 'created_at', 'updated_at'];
+
+// Fake values put on every test user. If any of these strings shows up
+// anywhere in a response, the data has leaked.
+const FAKE_SECRETS = {
+  taxFileNumber: 'TFN-FAKE-111',
+  superannuationFundName: 'SUPER-FAKE-222',
+  superMemberNumber: 'SUPERNO-FAKE-333',
+  bankAccountName: 'BANKNAME-FAKE-444',
+  accountNumber: 'ACCT-FAKE-555',
+  bsb: 'BSB-FAKE-666',
+  medicareProviderNumber: 'MEDICARE-FAKE-777',
+};
+
+function expectNoSecrets(res) {
+  const raw = JSON.stringify(res.body);
+  Object.values(FAKE_SECRETS).forEach((secret) => {
+    expect(raw, `secret value "${secret}" leaked`).to.not.include(secret);
+  });
+}
+
+function expectFieldsHidden(records, fields) {
+  expect(records, 'response should contain at least one user').to.be.an('array').that.is.not.empty;
+  records.forEach((record) => {
+    fields.forEach((field) => {
+      expect(record, `field "${field}" should not be returned`).to.not.have.property(field);
+    });
+  });
+}
+
+function idsOf(records, key = '_id') {
+  return records.map((r) => String(r[key]));
+}
+
+// Where each list endpoint puts its array of users.
+const LISTS = {
+  nurses: { url: '/api/v1/nurse/all', pick: (b) => b.nurses },
+  caretakers: { url: '/api/v1/caretaker', pick: (b) => b.data },
+  doctors: { url: '/api/v1/doctors', pick: (b) => b.doctors },
+  adminNurses: { url: '/api/v1/admin/nurses', pick: (b) => b },
+  adminCaretakers: { url: '/api/v1/admin/caretakers', pick: (b) => b },
+  allUsers: { url: '/api/v1/auth', pick: (b) => b },
+};
+
+describe('user data protection: staff lists and search (Task B)', function () {
+  this.timeout(20000);
+
+  let app;
+  let a; // users in Organisation A
+  let b; // users in Organisation B
+  let freelancer; // caretaker with no organisation
+
+  before(connectTestDb);
+  after(disconnectTestDb);
+
+  beforeEach(async () => {
+    await clearTestDb();
+    app = freshApp();
+    const roles = await seedRoles();
+
+    const makeOrgUsers = async (tag) => ({
+      admin: await createUser({ fullname: `Admin ${tag}`, email: `admin-${tag}@test.local`, role: roles.admin, approvalStatus: 'approved' }),
+      nurse: await createUser({ fullname: `Nurse ${tag}`, email: `nurse-${tag}@test.local`, role: roles.nurse, approvalStatus: 'approved' }),
+      caretaker: await createUser({ fullname: `Caretaker ${tag}`, email: `caretaker-${tag}@test.local`, role: roles.caretaker, approvalStatus: 'approved' }),
+      doctor: await createUser({ fullname: `Doctor ${tag}`, email: `doctor-${tag}@test.local`, role: roles.doctor, approvalStatus: 'approved' }),
+    });
+
+    a = await makeOrgUsers('alpha');
+    b = await makeOrgUsers('bravo');
+    freelancer = await createUser({ fullname: 'Freelance Caretaker', email: 'freelancer@test.local', role: roles.caretaker });
+
+    a.org = await createOrganization({ name: 'Org Alpha', admin: a.admin, members: [a.nurse, a.caretaker, a.doctor] });
+    b.org = await createOrganization({ name: 'Org Bravo', admin: b.admin, members: [b.nurse, b.caretaker, b.doctor] });
+
+    // Give every user sensitive values so a leak would be visible.
+    await User.updateMany({}, {
+      ...FAKE_SECRETS,
+      phone: '0400000000',
+      dateOfBirth: new Date('1990-01-01'),
+      failedLoginAttempts: 2,
+      rejectionReason: 'internal note',
+    });
+  });
+
+  const get = (url, user) => {
+    const req = chai.request(app).get(url);
+    return user ? req.set('Authorization', authHeader(user)) : req;
+  };
+
+  describe('admins see staff details for their own organisation only', () => {
+    Object.entries(LISTS).forEach(([name, { url, pick }]) => {
+      it(`${url}: admin gets own-org staff with details, no secrets`, async () => {
+        const res = await get(url, a.admin);
+        expect(res).to.have.status(200);
+
+        const records = pick(res.body);
+        expectFieldsHidden(records, NEVER_RETURNED);
+        expectNoSecrets(res);
+
+        // Admins still get details such as email.
+        records.forEach((r) => expect(r).to.have.property('email'));
+
+        // Nobody from Organisation B.
+        const bIds = [b.admin, b.nurse, b.caretaker, b.doctor].map((u) => String(u._id));
+        idsOf(records).forEach((id) => expect(bIds, `${name} returned an Org Bravo user`).to.not.include(id));
+      });
+    });
+
+    it('/api/v1/admin/staff: admin gets own-org staff, no secrets', async () => {
+      const res = await get('/api/v1/admin/staff', a.admin);
+      expect(res).to.have.status(200);
+      expectFieldsHidden(res.body.staff, NEVER_RETURNED);
+      expectNoSecrets(res);
+      expect(idsOf(res.body.staff)).to.not.include(String(b.nurse._id));
+    });
+
+    it('counts only include the admin\'s own organisation', async () => {
+      const nurses = await get('/api/v1/nurse/all', a.admin);
+      expect(nurses.body.pagination.total).to.equal(1);
+
+      const caretakers = await get('/api/v1/caretaker', a.admin);
+      expect(caretakers.body.total).to.equal(1);
+
+      const doctors = await get('/api/v1/doctors', a.admin);
+      expect(doctors.body.pagination.total).to.equal(1);
+    });
+  });
+
+  describe('non-admins see only name, ID and role for their own organisation', () => {
+    const NON_ADMIN_LISTS = ['nurses', 'caretakers', 'doctors'];
+
+    NON_ADMIN_LISTS.forEach((name) => {
+      const { url, pick } = LISTS[name];
+      it(`${url}: nurse gets own-org names, IDs and roles only`, async () => {
+        const res = await get(url, a.nurse);
+        expect(res).to.have.status(200);
+
+        const records = pick(res.body);
+        expectFieldsHidden(records, [...NEVER_RETURNED, ...ADMIN_ONLY]);
+        expectNoSecrets(res);
+        records.forEach((r) => {
+          expect(r).to.have.property('_id');
+          expect(r).to.have.property('fullname');
+          expect(r).to.have.property('role');
+        });
+
+        const bIds = [b.nurse, b.caretaker, b.doctor].map((u) => String(u._id));
+        idsOf(records).forEach((id) => expect(bIds).to.not.include(id));
+      });
+    });
+
+    it('caretaker can list own-org nurses', async () => {
+      const res = await get('/api/v1/nurse/all', a.caretaker);
+      expect(res).to.have.status(200);
+      expect(idsOf(res.body.nurses)).to.deep.equal([String(a.nurse._id)]);
+    });
+
+    it('search-user returns own-org matches with ID and name only', async () => {
+      const res = await chai.request(app)
+        .get('/api/v1/auth/search-user')
+        .query({ search: 'Nurse alpha' })
+        .set('Authorization', authHeader(a.caretaker));
+
+      expect(res).to.have.status(200);
+      expect(res.body.users).to.deep.equal([{ userId: String(a.nurse._id), fullname: 'Nurse alpha' }]);
+    });
+
+    it('search-user does not find a user in another organisation, by name or by ID', async () => {
+      const byName = await chai.request(app)
+        .get('/api/v1/auth/search-user')
+        .query({ search: 'Nurse bravo' })
+        .set('Authorization', authHeader(a.caretaker));
+      expect(byName).to.have.status(404);
+
+      const byId = await chai.request(app)
+        .get('/api/v1/auth/search-user')
+        .query({ search: String(b.nurse._id) })
+        .set('Authorization', authHeader(a.caretaker));
+      expect(byId).to.have.status(404);
+    });
+
+    it('non-admins cannot search by email, because email is admin-only', async () => {
+      const res = await chai.request(app)
+        .get('/api/v1/nurse/all')
+        .query({ q: 'nurse-alpha@test.local' })
+        .set('Authorization', authHeader(a.caretaker));
+      expect(res).to.have.status(200);
+      expect(res.body.nurses).to.be.an('array').that.is.empty;
+    });
+
+    it('search text is treated as plain text, not a pattern', async () => {
+      const res = await chai.request(app)
+        .get('/api/v1/nurse/all')
+        .query({ q: '.*' })
+        .set('Authorization', authHeader(a.admin));
+      expect(res).to.have.status(200);
+      expect(res.body.nurses).to.be.an('array').that.is.empty;
+    });
+  });
+
+  describe('admin-only lists', () => {
+    ['/api/v1/admin/nurses', '/api/v1/admin/caretakers', '/api/v1/auth', '/api/v1/admin/staff'].forEach((url) => {
+      it(`${url}: rejects a non-admin with 403`, async () => {
+        const res = await get(url, a.nurse);
+        expect(res).to.have.status(403);
+      });
+    });
+  });
+
+  describe('users without an organisation get no staff list', () => {
+    ['/api/v1/nurse/all', '/api/v1/caretaker', '/api/v1/doctors'].forEach((url) => {
+      it(`${url}: rejects a freelance caretaker with 403`, async () => {
+        const res = await get(url, freelancer);
+        expect(res).to.have.status(403);
+        expectNoSecrets(res);
+      });
+    });
+
+    it('/api/v1/auth/search-user: rejects a freelance caretaker with 403', async () => {
+      const res = await chai.request(app)
+        .get('/api/v1/auth/search-user')
+        .query({ search: 'Nurse' })
+        .set('Authorization', authHeader(freelancer));
+      expect(res).to.have.status(403);
+    });
+  });
+
+  describe('organisation comes from the account, not the request', () => {
+    it('ignores an orgId sent by a non-admin and still returns only their own organisation', async () => {
+      const res = await chai.request(app)
+        .get('/api/v1/nurse/all')
+        .query({ orgId: String(b.org._id) })
+        .set('Authorization', authHeader(a.caretaker));
+      expect(res).to.have.status(200);
+      expect(idsOf(res.body.nurses)).to.deep.equal([String(a.nurse._id)]);
+    });
+
+    it('/api/v1/admin/staff refuses another organisation\'s orgId', async () => {
+      const res = await chai.request(app)
+        .get('/api/v1/admin/staff')
+        .query({ orgId: String(b.org._id) })
+        .set('Authorization', authHeader(a.admin));
+      expect(res.status).to.be.oneOf([403, 404]);
+      expectNoSecrets(res);
+    });
+  });
+
+  describe('unauthenticated requests are rejected', () => {
+    [...Object.values(LISTS).map((l) => l.url), '/api/v1/auth/search-user', '/api/v1/admin/staff'].forEach((url) => {
+      it(`${url}: 401 without a token`, async () => {
+        const res = await get(url, null);
+        expect(res).to.have.status(401);
+      });
+    });
+  });
+});
