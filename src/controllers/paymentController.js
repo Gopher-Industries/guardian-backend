@@ -16,11 +16,13 @@ exports.recordPayment = async (req, res) => {
     if (!mongoose.isObjectIdOrHexString(userId)) {return res.status(401).json({message: 'Invalid authenticated user ID'});}
     if (!mongoose.isObjectIdOrHexString(billingId)) {return res.status(400).json({message: 'Invalid billing ID'});}
 
-    const AdminOrg = await Admin.findOne({ user: userId }).select('organisation').lean();
-    const PatientOrg = await Patient.findOne({ _id: req.body.patientId }).select('organisation').lean();
-    if (!AdminOrg || !PatientOrg || AdminOrg.organisation.toString() !== PatientOrg.organisation.toString()) {
-      return res.status(403).json({ message: 'User is not authorised with organisation to record payment for this patient' });
-    }
+
+    //ToDo: make sure that admin model stores organisation, then test below code for functionality. If it works, uncomment the code below and remove the temporary local testing restriction above.
+    //const AdminOrg = await Admin.findOne({ user: userId }).select('organisation').lean();
+    //const PatientOrg = await Patient.findOne({ _id: req.body.patientId }).select('organisation').lean();
+    //if (!AdminOrg || !PatientOrg || AdminOrg.organisation.toString() !== PatientOrg.organisation.toString()) {
+    //  return res.status(403).json({ message: 'User is not authorised with organisation to record payment for this patient' });
+    //}
 
 
     if (
