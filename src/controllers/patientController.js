@@ -585,6 +585,12 @@ exports.updatePatient = async (req, res) => {
     const me = await User.findById(req.user._id).populate('role', 'name');
     const roleName = me?.role?.name?.toLowerCase();
 
+    if (!['caretaker', 'nurse'].includes(roleName) || patient.organization) {
+      return res.status(403).json({
+        message: 'You cannot manage this patient through independent routes'
+      });
+    }
+
     if (roleName === 'caretaker' && String(patient.caretaker) !== String(req.user._id)) {
       return res.status(403).json({ message: 'You can only update your own patients' });
     }
@@ -715,6 +721,12 @@ exports.deletePatient = async (req, res) => {
     const me = await User.findById(req.user._id).populate('role', 'name');
     const roleName = me?.role?.name?.toLowerCase();
 
+    if (!['caretaker', 'nurse'].includes(roleName) || patient.organization) {
+      return res.status(403).json({
+        message: 'You cannot manage this patient through independent routes'
+      });
+    }
+
     if (roleName === 'caretaker' && String(patient.caretaker) !== String(req.user._id)) {
       return res.status(403).json({ message: 'You can only delete your own patients' });
     }
@@ -796,6 +808,12 @@ exports.assignNurseToPatient = async (req, res) => {
 
     if (!nurse.role || nurse.role.name !== 'nurse') {
       return res.status(400).json({ error: 'Selected user is not a nurse' });
+    }
+
+    if (patient.organization) {
+      return res.status(403).json({
+        message: 'Organisation patients must be managed through the organisation assignment workflow'
+      });
     }
 
     if (!patient.assignedNurses.includes(nurseId)) {
