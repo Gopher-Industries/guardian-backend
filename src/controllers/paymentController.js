@@ -1,18 +1,27 @@
 const mongoose = require('mongoose');
 const Billing = require('../models/billing');
 const Payment = require('../models/payment');
+const Admin = require('../models/Admin');
+const Patient = require('../models/Patient');
 
 exports.recordPayment = async (req, res) => {
   try {
 
     // Temporary local testing restriction.
     // TODO: Implement organisation-level authorisation.
-    if (process.env.NODE_ENV !== 'development') {return res.status(403).json({message: 'Access denied'});}
+    //if (process.env.NODE_ENV !== 'development') {return res.status(403).json({message: 'Access denied'});}
 
     const { billingId, amount } = req.body || {};
     const userId = req.user?._id;
     if (!mongoose.isObjectIdOrHexString(userId)) {return res.status(401).json({message: 'Invalid authenticated user ID'});}
     if (!mongoose.isObjectIdOrHexString(billingId)) {return res.status(400).json({message: 'Invalid billing ID'});}
+
+    const AdminOrg = await Admin.findOne({ user: userId }).select('organisation').lean();
+    const PatientOrg = await Patient.findOne({ _id: req.body.patientId }).select('organisation').lean();
+    if (!AdminOrg || !PatientOrg || AdminOrg.organisation.toString() !== PatientOrg.organisation.toString()) {
+      return res.status(403).json({ message: 'User is not authorised with organisation to record payment for this patient' });
+    }
+
 
     if (
       typeof amount !== 'number' ||
@@ -66,7 +75,8 @@ exports.recordPayment = async (req, res) => {
         patient: payment.patient,
         amount: payment.amount,
         recorded_at: payment.recorded_at,
-        recorded_by: payment.recorded_by
+        recorded_by: payment.recorded_by,
+        organisation: AdminOrg.organisation
       },
       billing: {
         _id: billing._id,
