@@ -7,8 +7,7 @@ const {
   getBillingById,
   getAllBillings,
   updateBilling,
-  deleteBilling, 
-  recordPayment
+  deleteBilling
 } = require('../controllers/billingController');
 
 /**
@@ -143,7 +142,5 @@ router.put('/:id', updateBilling);
  *         description: Billing record not found
  */
 router.delete('/:id', deleteBilling);
-
-router.post('/:id/payment', verifyToken,verifyRole(['admin']),recordPayment);
 
 module.exports = router;
