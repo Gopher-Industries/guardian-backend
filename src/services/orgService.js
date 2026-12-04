@@ -228,6 +228,25 @@ async function removeUserFromOrgStaff(orgArg, userArg) {
   return updatedOrg;
 }
 
+// A freelance caretaker linked to an organisation by one of its admins
+// (through patient creation or reassignment) becomes a member: added to the
+// staff list and, if still pending, approved by that admin. Rejected or
+// deactivated accounts are left unchanged, so they do not gain access.
+async function addLinkedCaretakerToOrg(orgArg, caretakerArg, approvedBy) {
+  const caretakerId = toId(caretakerArg);
+  const caretaker = await User.findById(caretakerId).select('approvalStatus').lean();
+  if (!caretaker || !['pending', 'approved'].includes(caretaker.approvalStatus)) return;
+
+  await addUserToOrgStaff(orgArg, caretakerId);
+
+  if (caretaker.approvalStatus === 'pending') {
+    await User.updateOne(
+      { _id: caretakerId, approvalStatus: 'pending' },
+      { $set: { approvalStatus: 'approved', approvedBy: toId(approvedBy) || null, approvedAt: new Date() } }
+    );
+  }
+}
+
 module.exports = {
   resolveAdminOrg,
   findAdminOrg,
@@ -235,6 +254,7 @@ module.exports = {
   isUserInOrg,
   linkCaretakerToOrgIfFreelance,
   addUserToOrgStaff,
+  addLinkedCaretakerToOrg,
   removeUserFromOrgStaff,
   toId,
 };

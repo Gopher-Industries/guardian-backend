@@ -8,7 +8,7 @@ const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
 const { userListFields } = require('../utils/userFields');
 const escapeRegex = require('../utils/escapeRegex');
-const { resolveProfileAccess, isPlainText } = require('../utils/profileAccess');
+const { resolveProfileAccess, isPlainText, isValidId } = require('../utils/profileAccess');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -52,6 +52,9 @@ exports.getProfile = async (req, res) => {
     const { caretakerId, email } = req.query;
     if (!isPlainText(caretakerId, email)) {
       return res.status(400).json({ error: "caretakerId and email must be plain text" });
+    }
+    if (caretakerId && !isValidId(caretakerId)) {
+      return res.status(400).json({ error: "caretakerId must be a valid ID" });
     }
 
     const query = caretakerId ? { _id: caretakerId } : email ? { email } : null;

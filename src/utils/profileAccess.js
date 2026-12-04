@@ -16,6 +16,12 @@ function isPlainText(...values) {
 //   organisation. Admins get staff details, others get name, ID and role.
 // Returns null if the caller may not see this profile. Callers reply 404
 // in every such case, so emails and IDs cannot be probed.
+// True if the value is a 24-character database ID. Mongoose's own check also
+// accepts some 12-character strings, so a strict pattern is used instead.
+function isValidId(value) {
+  return typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
+}
+
 async function resolveProfileAccess(req, query, expectedRole) {
   if (!isPlainText(...Object.values(query))) return null;
 
@@ -37,4 +43,4 @@ async function resolveProfileAccess(req, query, expectedRole) {
   return { userId: target._id, fields: userListFields(scope.isAdmin), details: scope.isAdmin };
 }
 
-module.exports = { resolveProfileAccess, isPlainText };
+module.exports = { resolveProfileAccess, isPlainText, isValidId };

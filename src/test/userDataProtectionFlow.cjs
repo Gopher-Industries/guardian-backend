@@ -380,6 +380,20 @@ describe('user data protection: staff lists and search (Task B)', function () {
       }
     });
 
+    it('only accepts valid database IDs for nurseId and caretakerId', async () => {
+      const attempts = [
+        ['/api/v1/nurse/profile', { nurseId: 'not-an-id' }, a.caretaker],
+        ['/api/v1/nurse/profile', { nurseId: 'abcdefghijkl' }, a.caretaker],
+        ['/api/v1/caretaker/profile', { caretakerId: 'not-an-id' }, a.nurse],
+        ['/api/v1/caretaker/profile', { caretakerId: 'abcdefghijkl' }, a.nurse],
+      ];
+      for (const [url, query, user] of attempts) {
+        const res = await chai.request(app).get(url).query(query).set('Authorization', authHeader(user));
+        expect(res, `${url} ${JSON.stringify(query)}`).to.have.status(400);
+        expectNoSecrets(res);
+      }
+    });
+
     it('a freelance caretaker cannot read anyone else', async () => {
       const res = await profile('/api/v1/nurse/profile', { nurseId: String(a.nurse._id) }, freelancer);
       expect(res).to.have.status(404);
@@ -439,6 +453,58 @@ describe('user data protection: staff lists and search (Task B)', function () {
       const res = await get('/api/v1/nurse/all', shared);
       expect(res).to.have.status(200);
       expect(idsOf(res.body.nurses)).to.have.members([String(a.nurse._id), String(b.nurse._id)]);
+    });
+
+    it('a freelance caretaker linked through patient creation can use their organisation staff directory', async () => {
+      const freelance = await createUser({ fullname: 'Linked Caretaker', email: 'linked-create@test.local', roleName: 'caretaker' });
+      expect((await get('/api/v1/nurse/all', freelance)).status).to.equal(403);
+
+      const created = await chai.request(app)
+        .post('/api/v1/admin/patients')
+        .send({ fullname: 'Linked Patient', gender: 'female', dateOfBirth: '1950-01-01', caretakerId: String(freelance._id) })
+        .set('Authorization', authHeader(a.admin));
+      expect(created).to.have.status(201);
+
+      const res = await get('/api/v1/nurse/all', freelance);
+      expect(res).to.have.status(200);
+      expect(idsOf(res.body.nurses)).to.deep.equal([String(a.nurse._id)]);
+      expectNoSecrets(res);
+    });
+
+    it('a freelance caretaker linked through patient reassignment can use their organisation staff directory', async () => {
+      const created = await chai.request(app)
+        .post('/api/v1/admin/patients')
+        .send({ fullname: 'Reassigned Patient', gender: 'male', dateOfBirth: '1948-03-03', caretakerId: String(a.caretaker._id) })
+        .set('Authorization', authHeader(a.admin));
+      expect(created).to.have.status(201);
+
+      const freelance = await createUser({ fullname: 'Reassigned Caretaker', email: 'linked-reassign@test.local', roleName: 'caretaker' });
+      const reassigned = await chai.request(app)
+        .put(`/api/v1/admin/patients/${created.body.patient._id}/assign`)
+        .send({ caretakerId: String(freelance._id) })
+        .set('Authorization', authHeader(a.admin));
+      expect(reassigned).to.have.status(200);
+
+      const res = await get('/api/v1/nurse/all', freelance);
+      expect(res).to.have.status(200);
+      expect(idsOf(res.body.nurses)).to.deep.equal([String(a.nurse._id)]);
+    });
+
+    it('a caretaker with a pending join request still gets 403, even with User.organization set', async () => {
+      const joining = await createUser({ fullname: 'Joining Caretaker', email: 'joining@test.local', roleName: 'caretaker', organization: a.org._id });
+
+      expect((await get('/api/v1/nurse/all', joining)).status).to.equal(403);
+
+      // Being assigned a patient does not approve a pending join request either.
+      const created = await chai.request(app)
+        .post('/api/v1/admin/patients')
+        .send({ fullname: 'Joining Patient', gender: 'female', dateOfBirth: '1955-05-05', caretakerId: String(joining._id) })
+        .set('Authorization', authHeader(a.admin));
+      expect(created).to.have.status(201);
+
+      const res = await get('/api/v1/nurse/all', joining);
+      expect(res).to.have.status(403);
+      expectNoSecrets(res);
     });
   });
 });
