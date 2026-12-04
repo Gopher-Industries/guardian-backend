@@ -132,7 +132,7 @@ describe('care team and admin controller flow', function () {
 
   it('covers caretaker reports by patient and nurse list/profile branches', async () => {
     const roles = await seedRoles();
-    const caretaker = await createUser({ fullname: 'Report Caretaker', email: 'report-caretaker@example.com', role: roles.caretaker });
+    const caretaker = await createUser({ fullname: 'Report Caretaker', email: 'report-caretaker@example.com', role: roles.caretaker, approvalStatus: 'approved' });
     const nurse = await createUser({ fullname: 'Report Nurse', email: 'report-nurse@example.com', role: roles.nurse });
     await createOrganization({ name: 'Report Org', members: [caretaker, nurse] });
     const patient = await createPatient({ fullname: 'Report Patient', caretaker, assignedNurses: [nurse] });

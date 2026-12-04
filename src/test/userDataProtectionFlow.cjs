@@ -15,6 +15,7 @@ const chaiHttp = require('chai-http');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
 const { seedRoles, createUser, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 const User = require('../models/User');
+const Organization = require('../models/Organization');
 
 chai.use(chaiHttp);
 const { expect } = chai;
@@ -365,10 +366,79 @@ describe('user data protection: staff lists and search (Task B)', function () {
       expectNoSecrets(res);
     });
 
+    it('only accepts plain text, so emails and IDs cannot be guessed with search operators', async () => {
+      const attempts = [
+        ['/api/v1/nurse/profile', 'email[$regex]=^nurse', a.caretaker],
+        ['/api/v1/nurse/profile', 'nurseId[$ne]=000000000000000000000000', a.caretaker],
+        ['/api/v1/caretaker/profile', 'email[$regex]=^caretaker', a.nurse],
+        ['/api/v1/caretaker/profile', 'caretakerId[$ne]=000000000000000000000000', a.nurse],
+      ];
+      for (const [url, queryString, user] of attempts) {
+        const res = await chai.request(app).get(`${url}?${queryString}`).set('Authorization', authHeader(user));
+        expect(res, `${url}?${queryString}`).to.have.status(400);
+        expectNoSecrets(res);
+      }
+    });
+
     it('a freelance caretaker cannot read anyone else', async () => {
       const res = await profile('/api/v1/nurse/profile', { nurseId: String(a.nurse._id) }, freelancer);
       expect(res).to.have.status(404);
       expectNoSecrets(res);
+    });
+  });
+
+  describe('organisation membership rules (shared with patient access)', () => {
+    it('a pending nurse added to staff by an admin is not treated as a member yet', async () => {
+      const pending = await createUser({ fullname: 'Pending Nurse', email: 'pending-nurse@test.local', roleName: 'nurse' });
+      const added = await chai.request(app)
+        .post('/api/v1/admin/staff')
+        .send({ userId: String(pending._id) })
+        .set('Authorization', authHeader(a.admin));
+      expect(added).to.have.status(200);
+
+      const list = await get('/api/v1/doctors', pending);
+      expect(list).to.have.status(403);
+
+      const profile = await chai.request(app)
+        .get('/api/v1/nurse/profile')
+        .query({ nurseId: String(a.nurse._id) })
+        .set('Authorization', authHeader(pending));
+      expect(profile).to.have.status(404);
+      expectNoSecrets(profile);
+    });
+
+    it('the same nurse becomes a member once approved', async () => {
+      const nurse = await createUser({ fullname: 'Soon Approved Nurse', email: 'soon-approved@test.local', roleName: 'nurse' });
+      await Organization.updateOne({ _id: a.org._id }, { $addToSet: { staff: nurse._id } });
+      expect((await get('/api/v1/doctors', nurse)).status).to.equal(403);
+
+      await User.updateOne({ _id: nurse._id }, { approvalStatus: 'approved' });
+      const res = await get('/api/v1/doctors', nurse);
+      expect(res).to.have.status(200);
+      expect(idsOf(res.body.doctors)).to.deep.equal([String(a.doctor._id)]);
+    });
+
+    it('a disabled organisation gives no access to its staff', async () => {
+      await Organization.updateOne({ _id: a.org._id }, { active: false });
+
+      expect((await get('/api/v1/nurse/all', a.nurse)).status).to.equal(403);
+      expect((await get('/api/v1/admin/nurses', a.admin)).status).to.equal(403);
+    });
+
+    it('a doctor with no organisation gets no staff list', async () => {
+      const loneDoctor = await createUser({ fullname: 'Lone Doctor', email: 'lone-doctor@test.local', roleName: 'doctor' });
+      const res = await get('/api/v1/nurse/all', loneDoctor);
+      expect(res).to.have.status(403);
+      expectNoSecrets(res);
+    });
+
+    it('a member of two organisations sees staff from both (pending leads\' decision on multiple memberships)', async () => {
+      const shared = await createUser({ fullname: 'Shared Doctor', email: 'shared-doctor@test.local', roleName: 'doctor' });
+      await Organization.updateMany({ _id: { $in: [a.org._id, b.org._id] } }, { $addToSet: { staff: shared._id } });
+
+      const res = await get('/api/v1/nurse/all', shared);
+      expect(res).to.have.status(200);
+      expect(idsOf(res.body.nurses)).to.have.members([String(a.nurse._id), String(b.nurse._id)]);
     });
   });
 });

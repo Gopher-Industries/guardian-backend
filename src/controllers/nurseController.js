@@ -5,7 +5,7 @@ const Task = require('../models/Task'); // only for dashboard summary
 const PatientLog = require('../models/PatientLog'); // only for population types
 const { userListFields } = require('../utils/userFields');
 const escapeRegex = require('../utils/escapeRegex');
-const { resolveProfileAccess } = require('../utils/profileAccess');
+const { resolveProfileAccess, isPlainText } = require('../utils/profileAccess');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -21,6 +21,7 @@ function taskAssigneeQuery(userId) {
 exports.getProfile = async (req, res) => {
   try {
     const { nurseId, email } = req.query;
+    if (!isPlainText(nurseId, email)) return res.status(400).json({ error: 'nurseId and email must be plain text' });
 
     const query = nurseId ? { _id: nurseId } : email ? { email } : null;
     if (!query) return res.status(400).json({ error: 'Please provide either nurseId or email' });

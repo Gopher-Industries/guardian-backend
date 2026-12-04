@@ -8,7 +8,7 @@ const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
 const { userListFields } = require('../utils/userFields');
 const escapeRegex = require('../utils/escapeRegex');
-const { resolveProfileAccess } = require('../utils/profileAccess');
+const { resolveProfileAccess, isPlainText } = require('../utils/profileAccess');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -50,6 +50,9 @@ function taskAssigneeQuery(userId) {
 exports.getProfile = async (req, res) => {
   try {
     const { caretakerId, email } = req.query;
+    if (!isPlainText(caretakerId, email)) {
+      return res.status(400).json({ error: "caretakerId and email must be plain text" });
+    }
 
     const query = caretakerId ? { _id: caretakerId } : email ? { email } : null;
     if (!query) {

@@ -2,6 +2,14 @@ const User = require('../models/User');
 const { getRequesterScope } = require('../middleware/requireOrgMember');
 const { userListFields } = require('./userFields');
 
+// True only if every value is plain text (or was not sent). A query string
+// like email[$regex]=^a arrives as an object, which MongoDB would treat as
+// a search pattern instead of an exact match, letting someone guess values
+// one letter at a time.
+function isPlainText(...values) {
+  return values.every((value) => value === undefined || typeof value === 'string');
+}
+
 // Decides what a single profile lookup may return.
 // - Your own profile: unchanged (everything except the password hash).
 // - Someone else's: only if they have the expected role and are in your
@@ -9,6 +17,8 @@ const { userListFields } = require('./userFields');
 // Returns null if the caller may not see this profile. Callers reply 404
 // in every such case, so emails and IDs cannot be probed.
 async function resolveProfileAccess(req, query, expectedRole) {
+  if (!isPlainText(...Object.values(query))) return null;
+
   const target = await User.findOne(query).select('_id role').populate('role', 'name').lean();
   if (!target) return null;
 
@@ -27,4 +37,4 @@ async function resolveProfileAccess(req, query, expectedRole) {
   return { userId: target._id, fields: userListFields(scope.isAdmin), details: scope.isAdmin };
 }
 
-module.exports = { resolveProfileAccess };
+module.exports = { resolveProfileAccess, isPlainText };
