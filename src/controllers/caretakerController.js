@@ -6,6 +6,9 @@ const Patient = require('../models/Patient');
 const PatientLog = require('../models/PatientLog');
 const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
+const { userListFields } = require('../utils/userFields');
+const escapeRegex = require('../utils/escapeRegex');
+const { resolveProfileAccess, isPlainText, isValidId } = require('../utils/profileAccess');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -47,6 +50,12 @@ function taskAssigneeQuery(userId) {
 exports.getProfile = async (req, res) => {
   try {
     const { caretakerId, email } = req.query;
+    if (!isPlainText(caretakerId, email)) {
+      return res.status(400).json({ error: "caretakerId and email must be plain text" });
+    }
+    if (caretakerId && !isValidId(caretakerId)) {
+      return res.status(400).json({ error: "caretakerId must be a valid ID" });
+    }
 
     const query = caretakerId ? { _id: caretakerId } : email ? { email } : null;
     if (!query) {
@@ -55,16 +64,19 @@ exports.getProfile = async (req, res) => {
         .json({ error: "Please provide either caretakerId or email" });
     }
 
-    const caretaker = await User.findOne(query)
-  .select("-password_hash -__v")
-  .populate("role", "name")
-  .populate("organization", "name")
-  .populate("assignedPatients", "fullname age gender")
-  .lean();
-
-    if (!caretaker) {
+    // Own profile, or a caretaker in the caller's organisation (fields by role).
+    const access = await resolveProfileAccess(req, query, "caretaker");
+    if (!access) {
       return res.status(404).json({ error: "Caretaker not found" });
     }
+
+    let profileQuery = User.findById(access.userId).select(access.fields).populate("role", "name");
+    if (access.details) {
+      profileQuery = profileQuery
+        .populate("organization", "name")
+        .populate("assignedPatients", "fullname age gender");
+    }
+    const caretaker = await profileQuery.lean();
 
     res.status(200).json(caretaker);
   } catch (error) {
@@ -356,7 +368,8 @@ exports.getAllCaretakers = async (req, res) => {
     );
     const skip = (page - 1) * limit;
 
-    const { search, email, sort = "-created_at" } = req.query;
+    const { search, email } = req.query;
+    const sort = ["fullname", "-fullname", "created_at", "-created_at"].includes(req.query.sort) ? req.query.sort : "-created_at";
 
     const role = await Role.findOne({ name: "caretaker" });
     if (!role) {
@@ -365,22 +378,22 @@ exports.getAllCaretakers = async (req, res) => {
       });
     }
 
-    const filter = { role: role._id };
+    const filter = { role: role._id, _id: { $in: req.scope.staffIds } };
 
     if (search) {
-      filter.fullname = { $regex: search, $options: "i" };
+      filter.fullname = { $regex: escapeRegex(search), $options: "i" };
     }
 
-    if (email) {
-      filter.email = { $regex: email, $options: "i" };
+    if (email && req.scope.isAdmin) {
+      filter.email = { $regex: escapeRegex(email), $options: "i" };
     }
 
     const [total, caretakers] = await Promise.all([
   User.countDocuments(filter),
   User.find(filter)
-    .select("-password_hash -__v")
+    .select(userListFields(req.scope.isAdmin))
     .populate("role", "name")
-    .populate("assignedPatients", "fullname gender dateOfBirth")
+    .populate(req.scope.isAdmin ? { path: "assignedPatients", select: "fullname gender dateOfBirth" } : [])
     .sort(sort)
     .skip(skip)
     .limit(limit)

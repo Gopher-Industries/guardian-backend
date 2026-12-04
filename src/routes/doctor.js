@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const router = express.Router();
 
 const verifyToken = require('../middleware/verifyToken');
+const requireOrgMember = require('../middleware/requireOrgMember');
 const verifyRole = require('../middleware/verifyRole');
 const doctorController = require('../controllers/doctorController');
 const specialistReportController = require('../controllers/specialistReportController');
@@ -78,7 +79,7 @@ router.param('doctorId', (req, res, next, id) => {
  *               $ref: '#/components/schemas/ErrorResponse'
  */
 // GET /api/v1/doctors -> list all doctors (supports ?search=&page=&limit=)
-router.get('/', verifyToken, doctorController.listDoctors);
+router.get('/', verifyToken, requireOrgMember, doctorController.listDoctors);
 
 // Static /doctors/* routes must come before /:doctorId to avoid param capture
 router.get('/profile', verifyToken, verifyRole(['doctor']), doctorController.getProfile);
