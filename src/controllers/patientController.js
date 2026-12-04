@@ -51,20 +51,29 @@ function buildNameRegex(value, { exact = false } = {}) {
 // rather than trusting organization details supplied by the client or JWT.
 async function getUserOrganizationIds(userId) {
   const user = await User.findById(userId)
-    .select('organization')
+    .populate('role', 'name')
+    .select('organization approvalStatus role')
     .lean();
 
   if (!user) {
     return [];
   }
 
+  const roleName = user.role?.name?.toLowerCase();
+
   const organizationConditions = [
-    { staff: userId },
     { createdBy: userId }
   ];
 
-  if (user.organization) {
-    organizationConditions.push({ _id: user.organization });
+  const requiresApproval = ['nurse', 'caretaker'].includes(roleName);
+  const isApprovedMember =
+    !requiresApproval || user.approvalStatus === 'approved';
+
+  if (isApprovedMember && ['nurse', 'caretaker', 'doctor'].includes(roleName)) {
+    organizationConditions.push(
+      { staff: userId },
+      { _id: user.organization }
+    );
   }
 
   const organizations = await Organization.find({

@@ -321,13 +321,20 @@ function createMongoRepository() {
     const resolved = resolveRoles(roleNames.length ? roleNames : [roleName], matrix);
 
     // Resolve the user's active organisation memberships from stored records.
+    // Preserve organisation creator access while requiring approved status for staff membership.
     const organizationConditions = [
-      { staff: userId },
       { createdBy: userId }
     ];
 
-    if (user.organization) {
-      organizationConditions.push({ _id: user.organization });
+    const isApprovedStaff =
+      user.approvalStatus === 'approved' &&
+      ['nurse', 'caretaker', 'doctor'].includes(roleName);
+
+    if (isApprovedStaff) {
+      organizationConditions.push(
+        { staff: userId },
+        { _id: user.organization }
+      );
     }
 
     const organizations = await Organization.find({
@@ -379,18 +386,27 @@ function createMongoRepository() {
 
     // Resolve the user's active organisation memberships.
     const user = await User.findById(subjectId)
-      .select('organization')
+      .populate('role', 'name')
+      .select('organization approvalStatus role')
       .lean();
 
     if (!user) return [];
 
+    const roleName = normaliseRoleName(user.role?.name);
+
     const organizationConditions = [
-      { staff: subjectId },
       { createdBy: subjectId }
     ];
 
-    if (user.organization) {
-      organizationConditions.push({ _id: user.organization });
+    const requiresApproval = ['nurse', 'caretaker'].includes(roleName);
+    const isApprovedMember =
+      !requiresApproval || user.approvalStatus === 'approved';
+
+    if (isApprovedMember && ['nurse', 'caretaker', 'doctor'].includes(roleName)) {
+      organizationConditions.push(
+        { staff: subjectId },
+        { _id: user.organization }
+      );
     }
 
     const organizations = await Organization.find({

@@ -26,7 +26,7 @@ const chaiHttp = require('chai-http');
 const express = require('express');
 
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { seedRoles, createUser, createPatient, authHeader } = require('./helpers/fixtures.cjs');
+const { seedRoles, createUser, createOrganization, createPatient, authHeader } = require('./helpers/fixtures.cjs');
 
 chai.use(chaiHttp);
 const { expect } = chai;
@@ -90,6 +90,41 @@ describe('access control — mongo repository integration', function () {
     // through RolePermissionSet rather than the compiled-in fallback.
     const { seedMatrix } = require('../seedAccessControl');
     await seedMatrix();
+  });
+
+  it('denies pending caretakers access through organisation membership', async () => {
+    const org = await createOrganization({ admin });
+
+    const pendingCaretaker = await createUser({
+      fullname: 'Pending Caretaker',
+      email: 'pending@ac.test',
+      role: caretaker.role,
+      organization: org._id,
+      approvalStatus: 'pending'
+    });
+
+    const orgPatient = await createPatient({
+      fullname: 'Organisation Patient',
+      caretaker: pendingCaretaker,
+      organization: org._id
+    });
+
+    const { createMongoRepository } = require('../access/accessRepository.mongo');
+    const repository = createMongoRepository();
+
+    const subject = await repository.getSubject(String(pendingCaretaker._id));
+    const relatedPatientIds = await repository.getRelatedPatientIds(
+      String(pendingCaretaker._id)
+    );
+
+    expect(subject.organizationIds).not.to.include(String(org._id));
+    expect(relatedPatientIds).not.to.include(String(orgPatient._id));
+
+    const res = await chai.request(app)
+      .get(RECORD(orgPatient._id))
+      .set('Authorization', authHeader(pendingCaretaker));
+
+    expect(res).to.have.status(403);
   });
 
   it('denies an analyst with no grant, and records the denial', async () => {
