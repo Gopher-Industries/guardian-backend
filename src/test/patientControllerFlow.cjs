@@ -7,8 +7,9 @@ const mongoose = require('mongoose');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { seedRoles, createUser, createPatient, authHeader } = require('./helpers/fixtures.cjs');
+const { seedRoles, createUser, createPatient, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 const Patient = require('../models/Patient');
+const User = require('../models/User');
 const EntryReport = require('../models/EntryReport');
 
 chai.use(chaiHttp);
@@ -120,6 +121,43 @@ describe('patient controller flow', function () {
     expect(missingDelete).to.have.status(404);
   });
 
+  it('blocks administrators from managing patients through independent routes', async () => {
+    const roles = await seedRoles();
+    const admin = await createUser({
+      fullname: 'Management Admin',
+      email: 'management-admin@example.com',
+      role: roles.admin
+    });
+    const caretaker = await createUser({
+      fullname: 'Management Caretaker',
+      email: 'management-caretaker@example.com',
+      role: roles.caretaker
+    });
+    const org = await createOrganization({ admin });
+    const patient = await createPatient({
+      fullname: 'Organisation Patient',
+      caretaker,
+      organization: org
+    });
+
+    const update = await chai
+      .request(app)
+      .put(`/api/v1/patients/${patient._id}`)
+      .set('Authorization', authHeader(admin))
+      .send({ notes: 'unauthorised change' });
+    expect(update).to.have.status(403);
+
+    const remove = await chai
+      .request(app)
+      .delete(`/api/v1/patients/${patient._id}`)
+      .set('Authorization', authHeader(admin));
+    expect(remove).to.have.status(403);
+
+    const unchanged = await Patient.findById(patient._id);
+    expect(unchanged.notes).to.not.equal('unauthorised change');
+    expect(unchanged.isDeleted).to.not.equal(true);
+  });
+
   it('covers nurse assignment success and validation branches', async () => {
     const roles = await seedRoles();
     const caretaker = await createUser({ fullname: 'Assign Caretaker', email: 'assign-caretaker@example.com', role: roles.caretaker });
@@ -154,6 +192,46 @@ describe('patient controller flow', function () {
       .set('Authorization', authHeader(caretaker))
       .send({ nurseId: nurse._id, patientId: patient._id });
     expect(assignedAgain).to.have.status(200);
+  });
+
+  it('blocks standard nurse assignment for organisation patients', async () => {
+    const roles = await seedRoles();
+    const admin = await createUser({
+      fullname: 'Assignment Admin',
+      email: 'assignment-admin@example.com',
+      role: roles.admin
+    });
+    const caretaker = await createUser({
+      fullname: 'Independent Caretaker',
+      email: 'independent-caretaker@example.com',
+      role: roles.caretaker
+    });
+    const nurse = await createUser({
+      fullname: 'Organisation Nurse',
+      email: 'organisation-nurse@example.com',
+      role: roles.nurse
+    });
+
+    const org = await createOrganization({ admin });
+    const patient = await createPatient({
+      fullname: 'Organisation Patient',
+      caretaker,
+      organization: org
+    });
+
+    const response = await chai
+      .request(app)
+      .post('/api/v1/patients/assign-nurse')
+      .set('Authorization', authHeader(caretaker))
+      .send({ nurseId: nurse._id, patientId: patient._id });
+
+    expect(response).to.have.status(403);
+
+    const unchangedPatient = await Patient.findById(patient._id);
+    const unchangedNurse = await User.findById(nurse._id);
+
+    expect(unchangedPatient.assignedNurses).to.have.lengthOf(0);
+    expect(unchangedNurse.assignedPatients).to.have.lengthOf(0);
   });
 
   it('covers assigned-patient role guard and entry activity branches', async () => {

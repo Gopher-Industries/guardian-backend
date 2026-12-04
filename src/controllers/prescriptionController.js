@@ -3,6 +3,9 @@ const Prescription = require('../models/Prescription');
 const Patient = require('../models/Patient');
 const notifyRules = require('../services/notifyRules');
 
+// Reuse patient organisation, role and care-team access restrictions.
+const { buildVisiblePatientFilter } = require('./patientController');
+
 
 exports.createPrescription = async (req, res) => {
   try {
@@ -147,31 +150,31 @@ exports.getPrescriptionById = async (req, res) => {
       return res.status(404).json({ error: 'Prescription not found' });
     }
 
-    const userId = String(req.user._id);
-    const userRole = req.user.role;
-    const userOrganisation = req.user.organisation
-      ? String(req.user.organisation)
-      : null;
+    // Apply the same organisation, role and care-team restrictions
+    // used by the other patient read endpoints.
+    const { filter: patientAccessFilter, error } =
+      await buildVisiblePatientFilter(req.user._id);
 
-    const prescriberId = prescription.prescriber?._id
-      ? String(prescription.prescriber._id)
-      : null;
-
-    const patientOrganisation = prescription.patient?.organisation
-      ? String(prescription.patient.organisation)
-      : null;
-
-    const canRead =
-      userRole === 'admin' ||
-      prescriberId === userId ||
-      (userOrganisation &&
-        patientOrganisation &&
-        userOrganisation === patientOrganisation);
-
-    if (!canRead) {
-      return res.status(403).json({
-        error: 'Access denied'
+    if (error) {
+      return res.status(error.status).json({
+        error: error.message
       });
+    }
+
+    // Do not return a prescription unless its patient is accessible.
+    const patientId = prescription.patient?._id;
+
+    if (!patientId) {
+      return res.status(404).json({ error: 'Prescription not found' });
+    }
+
+    const accessiblePatient = await Patient.findOne({
+      ...patientAccessFilter,
+      _id: patientId
+    }).select('_id');
+
+    if (!accessiblePatient) {
+      return res.status(404).json({ error: 'Prescription not found' });
     }
 
     return res.status(200).json(prescription);
@@ -273,7 +276,28 @@ exports.listPrescriptionsForPatient = async (req, res) => {
       });
     }
 
-    const filter = { patient: patientId };
+    // Verify the caller can access this patient before returning prescriptions.
+    const { filter: patientAccessFilter, error } =
+      await buildVisiblePatientFilter(req.user._id);
+
+    if (error) {
+      return res.status(error.status).json({
+        error: error.message
+      });
+    }
+
+    const patient = await Patient.findOne({
+      ...patientAccessFilter,
+      _id: patientId
+    }).select('_id');
+
+    if (!patient) {
+      return res.status(404).json({
+        error: 'Patient not found'
+      });
+    }
+
+    const filter = { patient: patient._id };
     if (status) {
       filter.status = status;
     }

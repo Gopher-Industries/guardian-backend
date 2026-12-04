@@ -1,5 +1,6 @@
 const Patient = require('../models/Patient');
 const User = require('../models/User');
+const Organization = require('../models/Organization'); // Used to resolve the authenticated user's authorised organization memberships.
 const EntryReport = require('../models/EntryReport');
 const notifyRules = require('../services/notifyRules');
 const Role = require('../models/Role');
@@ -45,6 +46,48 @@ function buildNameRegex(value, { exact = false } = {}) {
   };
 }
 
+// Resolve the authenticated user's active organization memberships.
+// Membership is checked against stored User and Organization records,
+// rather than trusting organization details supplied by the client or JWT.
+async function getUserOrganizationIds(userId) {
+  const user = await User.findById(userId)
+    .populate('role', 'name')
+    .select('organization approvalStatus role')
+    .lean();
+
+  if (!user) {
+    return [];
+  }
+
+  const roleName = user.role?.name?.toLowerCase();
+
+  const organizationConditions = [
+    { createdBy: userId }
+  ];
+
+  const requiresApproval = ['nurse', 'caretaker'].includes(roleName);
+  const isApprovedMember =
+    !requiresApproval || user.approvalStatus === 'approved';
+
+  if (isApprovedMember && ['nurse', 'caretaker', 'doctor'].includes(roleName)) {
+    organizationConditions.push(
+      { staff: userId },
+      { _id: user.organization }
+    );
+  }
+
+  const organizations = await Organization.find({
+    active: { $ne: false },
+    $or: organizationConditions
+  })
+    .select('_id')
+    .lean();
+
+  return organizations.map((organization) =>
+    organization._id.toString()
+  );
+}
+
 async function buildVisiblePatientFilter(userId, options = {}) {
   const { includeDeleted = false, search, gender, caretakerId, exactName } = options;
 
@@ -55,6 +98,16 @@ async function buildVisiblePatientFilter(userId, options = {}) {
 
   const roleName = me.role?.name?.toLowerCase();
   const filter = {};
+
+  // Restrict patient queries to the authenticated user's active organisation memberships.
+  const organizationIds = await getUserOrganizationIds(userId);
+
+  if (organizationIds.length > 0) {
+    filter.organization = { $in: organizationIds };
+  } else {
+    // Independent users may only see patients not linked to an organisation.
+    filter.organization = null;
+  }
 
   if (!includeDeleted) {
     filter.isDeleted = { $ne: true };
@@ -100,6 +153,9 @@ async function buildVisiblePatientFilter(userId, options = {}) {
 
   return { filter };
 }
+
+// Export shared patient visibility rules for related read controllers.
+exports.buildVisiblePatientFilter = buildVisiblePatientFilter;
 
 /**
  * @swagger
@@ -386,10 +442,17 @@ exports.findPatientIdsByName = async (req, res) => {
     }
 
     const exact = String(req.query.exact).toLowerCase() === 'true';
-    const filter = {
-      isDeleted: { $ne: true },
-      fullname: exact ? buildNameRegex(name, { exact: true }) : buildNameRegex(name)
-    };
+
+    // Reuse the shared patient visibility rules so name searches
+    // enforce organisation, role and care-team restrictions.
+    const { filter, error } = await buildVisiblePatientFilter(req.user._id, {
+      exactName: exact ? name : undefined,
+      search: exact ? undefined : name
+    });
+
+    if (error) {
+      return res.status(error.status).json({ message: error.message });
+    }
 
     const matches = await Patient.find(filter)
       .select('_id fullname uuid')
@@ -531,6 +594,12 @@ exports.updatePatient = async (req, res) => {
     const me = await User.findById(req.user._id).populate('role', 'name');
     const roleName = me?.role?.name?.toLowerCase();
 
+    if (!['caretaker', 'nurse'].includes(roleName) || patient.organization) {
+      return res.status(403).json({
+        message: 'You cannot manage this patient through independent routes'
+      });
+    }
+
     if (roleName === 'caretaker' && String(patient.caretaker) !== String(req.user._id)) {
       return res.status(403).json({ message: 'You can only update your own patients' });
     }
@@ -661,6 +730,12 @@ exports.deletePatient = async (req, res) => {
     const me = await User.findById(req.user._id).populate('role', 'name');
     const roleName = me?.role?.name?.toLowerCase();
 
+    if (!['caretaker', 'nurse'].includes(roleName) || patient.organization) {
+      return res.status(403).json({
+        message: 'You cannot manage this patient through independent routes'
+      });
+    }
+
     if (roleName === 'caretaker' && String(patient.caretaker) !== String(req.user._id)) {
       return res.status(403).json({ message: 'You can only delete your own patients' });
     }
@@ -688,9 +763,16 @@ exports.getPatientDetails = async (req, res) => {
   try {
     const { patientId } = req.params;
 
+    // Apply organisation, role and care-team restrictions before retrieving an individual patient.
+    const { filter, error } = await buildVisiblePatientFilter(req.user._id);
+
+    if (error) {
+      return res.status(error.status).json({ message: error.message });
+    }
+
     let patient;
     try {
-      patient = await Patient.findOne({ _id: patientId, isDeleted: { $ne: true } })
+      patient = await Patient.findOne({ ...filter, _id: patientId })
         .populate('caretaker', 'fullname email')
         .populate('assignedNurses', 'fullname email');
     } catch (e) {
@@ -737,6 +819,12 @@ exports.assignNurseToPatient = async (req, res) => {
       return res.status(400).json({ error: 'Selected user is not a nurse' });
     }
 
+    if (patient.organization) {
+      return res.status(403).json({
+        message: 'Organisation patients must be managed through the organisation assignment workflow'
+      });
+    }
+
     if (!patient.assignedNurses.includes(nurseId)) {
       patient.assignedNurses.push(nurseId);
       await patient.save();
@@ -774,16 +862,46 @@ exports.getAssignedPatients = async (req, res) => {
       return res.status(403).json({ message: 'Invalid or missing user role' });
     }
 
+    // Preserve the existing nurse/caretaker assignment restrictions.
     const query = {};
-    if (user.role.name === 'nurse') {
-      query.assignedNurses = user;
-    } else if (user.role.name === 'caretaker') {
-      query.caretaker = user;
+    const roleName = user.role.name.toLowerCase();
+
+    if (roleName === 'nurse') {
+      query.assignedNurses = user._id;
+    } else if (roleName === 'caretaker') {
+      query.caretaker = user._id;
     } else {
       return res.status(403).json({ message: 'Unauthorized role' });
     }
 
-    const patients = await Patient.find(query).populate('assignedNurses', 'fullname email').populate('caretaker', 'fullname email');
+    // Approved organisation members must use organisation-based
+    // workflows rather than independent patient routes.
+    if (
+      user.organization &&
+      user.approvalStatus === 'approved'
+    ) {
+      return res.status(403).json({
+        message: 'Approved organization members cannot view patients through independent patient routes. Use organization-based routes instead.'
+      });
+    }
+
+    // Restrict results to the user's active organisation memberships.
+    const organizationIds = await getUserOrganizationIds(user._id);
+
+    if (organizationIds.length > 0) {
+      query.organization = { $in: organizationIds };
+    } else {
+      // Independent users can only see patients without an organisation.
+      query.organization = null;
+    }
+
+    // Exclude deleted patients from the assigned-patient list.
+    query.isDeleted = { $ne: true };
+
+    const patients = await Patient.find(query)
+      .populate('assignedNurses', 'fullname email')
+      .populate('caretaker', 'fullname email');
+    
     res.status(200).json(patients);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching assigned patients', details: error.message });
@@ -855,7 +973,31 @@ exports.getPatientActivities = async (req, res) => {
       return res.status(400).json({ message: 'Missing patientId in query' });
     }
 
-    const activities = await EntryReport.find({ patient: patientId })
+    // Verify the caller can access this patient before returning any associated activity records.
+    const { filter, error } = await buildVisiblePatientFilter(req.user._id);
+
+    if (error) {
+      return res.status(error.status).json({ message: error.message });
+    }
+
+    let patient;
+    try {
+      patient = await Patient.findOne({
+        ...filter,
+        _id: patientId
+      }).select('_id');
+    } catch (e) {
+      if (e.name === 'CastError') {
+        return res.status(400).json({ message: 'Invalid patient id' });
+      }
+      throw e;
+    }
+
+    if (!patient) {
+      return res.status(404).json({ message: 'Patient not found' });
+    }
+
+    const activities = await EntryReport.find({ patient: patient._id })
       .populate('nurse', 'fullname');
 
     const formattedActivities = activities.map(activity => {
