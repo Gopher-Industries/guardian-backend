@@ -160,10 +160,22 @@ async function createCoreFixture() {
   return { roles, admin, caretaker, nurse, doctor };
 }
 
-async function createDashboardFixture() {
+async function createDashboardFixture({ withOrganization = false } = {}) {
   const fixture = await createCoreFixture();
+  let organization;
+  if (withOrganization) {
+    organization = await createOrganization({ name: 'Dashboard Test Organization', admin: fixture.admin });
+    const staff = [fixture.admin, fixture.caretaker, fixture.nurse, fixture.doctor];
+    await Promise.all(staff.map(async user => {
+      user.organization = organization._id;
+      await user.save();
+    }));
+    organization.staff.addToSet(fixture.nurse._id, fixture.doctor._id);
+    await organization.save();
+  }
   const activePatient = await createPatient({
     fullname: 'Active Dashboard Patient',
+    organization,
     caretaker: fixture.caretaker,
     assignedNurses: [fixture.nurse],
     assignedDoctor: fixture.doctor,
@@ -171,6 +183,7 @@ async function createDashboardFixture() {
 
   const deletedPatient = await createPatient({
     fullname: 'Deleted Dashboard Patient',
+    organization,
     caretaker: fixture.caretaker,
     assignedNurses: [fixture.nurse],
     assignedDoctor: fixture.doctor,
@@ -199,6 +212,7 @@ async function createDashboardFixture() {
 
   return {
     ...fixture,
+    organization,
     activePatient,
     deletedPatient,
     pendingTask,

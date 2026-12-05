@@ -6,6 +6,18 @@ const Patient = require('../models/Patient');
 const PatientLog = require('../models/PatientLog');
 const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
+const {
+  getTaskOrganizationScope,
+  getTaskWriteScope,
+  validateTaskWriteIds,
+  validateTaskWriteLinks,
+  isObjectId,
+  sameId
+} = require('../utils/taskAccess');
+
+const {
+  getAccessiblePatientIds
+} = require('../utils/patientAccess');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -122,13 +134,57 @@ exports.getTasks = async (req, res) => {
       page = "1",
       limit = "20",
     } = req.query;
+    const caretakerId =
+      req.query.caretakerId ?? String(req.user?._id || '');
 
-    const caretakerId = req.query.caretakerId || req.user?._id;
-    if (!caretakerId) {
-      return res.status(400).json({ error: "Missing caretaker context" });
+    if (!isObjectId(caretakerId)) {
+      return res.status(400).json({
+        error: 'Invalid caretakerId format'
+      });
     }
 
-    const query = taskAssigneeQuery(caretakerId);
+    const scope = await getTaskOrganizationScope(req);
+
+    if (!scope.ok) {
+      return res.status(scope.status).json({
+        error: scope.message
+      });
+    }
+
+    if (!['admin', 'caretaker', 'nurse', 'doctor']
+      .includes(scope.roleName)) {
+      return res.status(403).json({
+        error: 'Access denied'
+      });
+    }
+
+    if (!scope.staffIds.some(id =>
+      sameId(id, caretakerId.toLowerCase()))) {
+      return res.status(404).json({
+        error: 'Caretaker not found'
+      });
+    }
+
+    const conditions = [
+      scope.filter,
+      taskAssigneeQuery(caretakerId)
+    ];
+
+    if (scope.roleName !== 'admin') {
+      const patientIds = await getAccessiblePatientIds(
+        req.user._id
+      );
+
+      conditions.push({
+        $or: [
+          { patient: { $in: patientIds } },
+          taskAssigneeQuery(req.user._id),
+          { relatedStaff: req.user._id }
+        ]
+      });
+    }
+
+    const query = { $and: conditions };
 
     if (filter === 'urgent') {
       query.priority = 'high';
@@ -269,9 +325,31 @@ exports.createTask = async (req, res) => {
       });
     }
 
+    const scope = await getTaskWriteScope(req, ['caretaker']);
+    if (!scope.ok) return res.status(scope.status).json({ message: scope.message });
+    const ids = validateTaskWriteIds(req.body, ['patientId', 'nurseId']);
+    if (!ids.ok) return res.status(ids.status).json({ message: ids.message });
+
+    const links = validateTaskWriteLinks(scope, {
+      patient: patientId,
+      assignee: nurseId || caretakerId,
+      nurse_id: nurseId,
+      caretaker: caretakerId,
+      setBy: caretakerId
+    });
+    if (!links.ok) return res.status(links.status).json({ message: links.message });
+
+    if (nurseId) {
+      const nurse = await User.findById(nurseId).select('role').populate('role', 'name').lean();
+      if (!nurse || String(nurse.role?.name || '').toLowerCase() !== 'nurse') {
+        return res.status(400).json({ message: 'nurseId must identify a nurse' });
+      }
+    }
+
     const patient = await Patient.findOne({
       _id: patientId,
       caretaker: caretakerId,
+      isDeleted: { $ne: true },
     });
 
     if (!patient) {
@@ -286,7 +364,8 @@ exports.createTask = async (req, res) => {
       patient: patientId,
       dueDate,
       caretaker: caretakerId,
-      nurse_id: nurseId,
+      nurse_id: nurseId || undefined,
+      setBy: caretakerId,
       priority: priority || "medium",
     });
 
@@ -496,6 +575,20 @@ exports.getReportsByPatient = async (req, res) => {
 exports.getDashboardSummary = async (req, res) => {
   try {
     const caretakerId = req.user._id;
+    const scope = await getTaskOrganizationScope(req);
+
+    if (!scope.ok) {
+      return res.status(scope.status).json({
+        error: scope.message
+      });
+    }
+
+    const taskQuery = {
+      $and: [
+        scope.filter,
+        taskAssigneeQuery(caretakerId)
+      ]
+    };
     const now = new Date();
     const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
 
@@ -510,10 +603,22 @@ exports.getDashboardSummary = async (req, res) => {
     ] = await Promise.all([
       Patient.countDocuments({ caretaker: caretakerId }),
       Patient.countDocuments({ caretaker: caretakerId, isDeleted: false }),
-      Task.countDocuments(taskAssigneeQuery(caretakerId)),
-      Task.countDocuments({ ...taskAssigneeQuery(caretakerId), status: 'completed' }),
-      Task.countDocuments({ ...taskAssigneeQuery(caretakerId), status: 'in progress' }),
-      Task.countDocuments({ ...taskAssigneeQuery(caretakerId), status: { $ne: 'completed' }, dueDate: { $lt: now } }),
+      Task.countDocuments(taskQuery),
+      Task.countDocuments({
+        $and: [taskQuery, { status: 'completed' }]
+      }),
+      Task.countDocuments({
+        $and: [taskQuery, { status: 'in progress' }]
+      }),
+      Task.countDocuments({
+        $and: [
+          taskQuery,
+          {
+            status: { $ne: 'completed' },
+            dueDate: { $lt: now }
+          }
+        ]
+      }),
       PatientLog.countDocuments({ createdBy: caretakerId, createdAt: { $gte: sevenDaysAgo } }),
     ]);
 

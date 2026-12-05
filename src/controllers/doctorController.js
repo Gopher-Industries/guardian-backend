@@ -6,6 +6,7 @@ const Doctor = require('../models/Doctor');
 const Prescription = require('../models/Prescription');
 const PatientLog = require('../models/PatientLog');
 const Task = require('../models/Task');
+const { getTaskOrganizationScope } = require('../utils/taskAccess');
 
 const asInt = (v, d) => {
   const n = parseInt(v, 10);
@@ -452,11 +453,17 @@ exports.updateProfile = async (req, res) => {
 exports.getDashboardSummary = async (req, res) => {
   try {
     const doctorId = req.user._id;
+    const scope = await getTaskOrganizationScope(req);
+    if (!scope.ok) {
+      return res.status(scope.status).json({ error: scope.message });
+    }
     const now = new Date();
     const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
 
     // Resolve patient IDs for this doctor — needed for task and log queries
     const patientIds = await Patient.find({ assignedDoctor: doctorId }).distinct('_id');
+
+    const taskQuery = { $and: [scope.filter, { patient: { $in: patientIds } }] };
 
     const [
       totalPatients,
@@ -477,10 +484,12 @@ exports.getDashboardSummary = async (req, res) => {
       Prescription.countDocuments({ prescriber: doctorId, status: 'active' }),
       Prescription.countDocuments({ prescriber: doctorId, status: 'completed' }),
       Prescription.countDocuments({ prescriber: doctorId, status: 'discontinued' }),
-      Task.countDocuments({ patient: { $in: patientIds } }),
-      Task.countDocuments({ patient: { $in: patientIds }, status: 'completed' }),
-      Task.countDocuments({ patient: { $in: patientIds }, status: 'in progress' }),
-      Task.countDocuments({ patient: { $in: patientIds }, status: { $ne: 'completed' }, dueDate: { $lt: now } }),
+      Task.countDocuments(taskQuery),
+      Task.countDocuments({ $and: [taskQuery, { status: 'completed' }] }),
+      Task.countDocuments({ $and: [taskQuery, { status: 'in progress' }] }),
+      Task.countDocuments({
+        $and: [taskQuery, { status: { $ne: 'completed' }, dueDate: { $lt: now } }]
+      }),
       PatientLog.countDocuments({ patient: { $in: patientIds }, createdAt: { $gte: sevenDaysAgo } }),
     ]);
 

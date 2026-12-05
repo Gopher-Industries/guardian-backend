@@ -53,6 +53,23 @@ const storage = process.env.VERCEL
 
 exports.upload = multer({ storage });
 
+// Daily operational reports contain private task data. Preserve their URL,
+// but do not let the public static handler serve any report file.
+app.get('/uploads/daily-reports/:fileName',
+  require('./middleware/verifyToken'),
+  require('./middleware/verifyRole')(['admin']),
+  require('./controllers/dailyOperationalReportController').downloadPdf);
+app.use('/uploads', (req, res, next) => {
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(req.path).replace(/\\/g, '/');
+  } catch (error) {
+    return res.sendStatus(400);
+  }
+  const segments = decodedPath.split('/').map(part => part.replace(/[ .]+$/g, '').toLowerCase());
+  if (segments.includes('daily-reports')) return res.sendStatus(404);
+  return next();
+});
 app.use('/uploads', express.static('uploads'));
 app.use('/swagger-assets', express.static(path.join(__dirname, 'public')));
 
