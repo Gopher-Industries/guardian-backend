@@ -20,7 +20,7 @@ describe('admin dashboard flow', function () {
   after(disconnectTestDb);
 
   it('returns the correct dashboard counts and task completion rate for admin users', async () => {
-    const fixture = await createDashboardFixture();
+    const fixture = await createDashboardFixture({ withOrganization: true });
 
     const res = await chai
       .request(app)
@@ -40,19 +40,15 @@ describe('admin dashboard flow', function () {
   });
 
   it('updates dashboard counts after a patient is soft deleted', async () => {
-    const fixture = await createDashboardFixture();
+    const fixture = await createDashboardFixture({ withOrganization: true });
 
     const deleteRes = await chai
       .request(app)
       .delete(`/api/v1/admin/patients/${fixture.activePatient._id}`)
-      .query({ orgId: '' })
+      .query({ orgId: String(fixture.organization._id) })
       .set('Authorization', authHeader(fixture.admin));
 
-    // The current admin patient delete controller may require organization context in some branches.
-    // If it rejects because no org is supplied, the main dashboard count test above still covers summary logic.
-    if ([200, 404, 400].includes(deleteRes.status)) {
-      expect(deleteRes.status).to.be.oneOf([200, 400, 404]);
-    }
+    expect(deleteRes).to.have.status(200);
 
     const summaryRes = await chai
       .request(app)
@@ -60,7 +56,12 @@ describe('admin dashboard flow', function () {
       .set('Authorization', authHeader(fixture.admin));
 
     expect(summaryRes).to.have.status(200);
-    expect(summaryRes.body.totalPatients).to.be.at.least(2);
-    expect(summaryRes.body).to.have.property('totalActivePatients');
+    expect(summaryRes.body).to.include({
+      totalPatients: 2,
+      totalActivePatients: 0,
+      totalTasks: 0,
+      completedTasks: 0,
+      taskCompletionRate: 0,
+    });
   });
 });
