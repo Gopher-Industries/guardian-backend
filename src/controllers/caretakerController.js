@@ -8,6 +8,9 @@ const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
 const {
   getTaskOrganizationScope,
+  getTaskWriteScope,
+  validateTaskWriteIds,
+  validateTaskWriteLinks,
   isObjectId,
   sameId
 } = require('../utils/taskAccess');
@@ -322,9 +325,31 @@ exports.createTask = async (req, res) => {
       });
     }
 
+    const scope = await getTaskWriteScope(req, ['caretaker']);
+    if (!scope.ok) return res.status(scope.status).json({ message: scope.message });
+    const ids = validateTaskWriteIds(req.body, ['patientId', 'nurseId']);
+    if (!ids.ok) return res.status(ids.status).json({ message: ids.message });
+
+    const links = validateTaskWriteLinks(scope, {
+      patient: patientId,
+      assignee: nurseId || caretakerId,
+      nurse_id: nurseId,
+      caretaker: caretakerId,
+      setBy: caretakerId
+    });
+    if (!links.ok) return res.status(links.status).json({ message: links.message });
+
+    if (nurseId) {
+      const nurse = await User.findById(nurseId).select('role').populate('role', 'name').lean();
+      if (!nurse || String(nurse.role?.name || '').toLowerCase() !== 'nurse') {
+        return res.status(400).json({ message: 'nurseId must identify a nurse' });
+      }
+    }
+
     const patient = await Patient.findOne({
       _id: patientId,
       caretaker: caretakerId,
+      isDeleted: { $ne: true },
     });
 
     if (!patient) {
@@ -339,7 +364,8 @@ exports.createTask = async (req, res) => {
       patient: patientId,
       dueDate,
       caretaker: caretakerId,
-      nurse_id: nurseId,
+      nurse_id: nurseId || undefined,
+      setBy: caretakerId,
       priority: priority || "medium",
     });
 

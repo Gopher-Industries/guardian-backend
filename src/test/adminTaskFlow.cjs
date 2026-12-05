@@ -91,8 +91,10 @@ describe('admin task flow', function () {
   });
 
   it('returns 404 when updating a task that does not exist', async () => {
-    const fixture = await createDashboardFixture();
-    const missingTaskId = '64b000000000000000000001';
+  const fixture = await createDashboardFixture();
+  await linkDashboardFixtureToOrganization(fixture);
+
+  const missingTaskId = '64b000000000000000000001';
 
     const res = await chai
       .request(app)

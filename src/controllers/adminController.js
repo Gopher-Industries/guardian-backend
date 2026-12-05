@@ -9,9 +9,12 @@ const SupportTicket = require('../models/SupportTicket');
 const PatientLog = require('../models/PatientLog');
 const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
-const { findAdminOrg, assertSameOrg, isUserInOrg } = require('../services/orgService');
 const {
   getTaskOrganizationScope,
+  getTaskWriteScope,
+  validateTaskWriteIds,
+  validateTaskWriteLinks,
+  getTaskForWrite,
   isObjectId,
   sameId
 } = require('../utils/taskAccess');
@@ -53,20 +56,25 @@ function normalizeRelatedStaffIds(value) {
     return { ok: true, value: [] };
   }
 
-  const normalized = [...new Set(values.map(id => String(id).trim()))];
-  if (normalized.some(id => !mongoose.isValidObjectId(id))) {
+  const normalized = [...new Set(values.map(id => String(id).trim().toLowerCase()))];
+  if (normalized.some(id => !isObjectId(id))) {
     return { ok: false, message: 'relatedStaffIds contains an invalid user ID' };
   }
 
   return { ok: true, value: normalized };
 }
 
-function userBelongsToOrganization(user, organization) {
-  return assertSameOrg(organization, user) || isUserInOrg(user, organization);
+async function validateAdminAssignee(assigneeId) {
+  const user = await User.findById(assigneeId).select('_id role').populate('role', 'name').lean();
+  if (!user) return { ok: false, status: 404, message: 'Assignee not found' };
+  if (!TASK_STAFF_ROLES.includes(String(user.role?.name || '').toLowerCase())) {
+    return { ok: false, status: 400, message: 'Assignee must be a staff member' };
+  }
+  return { ok: true };
 }
 
-async function validateAdminRelatedStaff(relatedStaffIds, assigneeId, organization = null) {
-  if (relatedStaffIds.some(staffId => String(staffId) === String(assigneeId))) {
+async function validateAdminRelatedStaff(relatedStaffIds, assigneeId) {
+  if (relatedStaffIds.some(staffId => String(staffId).toLowerCase() === String(assigneeId).toLowerCase())) {
     return {
       ok: false,
       status: 400,
@@ -89,14 +97,6 @@ async function validateAdminRelatedStaff(relatedStaffIds, assigneeId, organizati
   });
   if (invalidRole) {
     return { ok: false, status: 400, message: 'Related users must be staff members' };
-  }
-
-  if (organization && users.some(user => !userBelongsToOrganization(user, organization))) {
-    return {
-      ok: false,
-      status: 403,
-      message: 'Related staff must belong to the admin organization'
-    };
   }
 
   return { ok: true };
@@ -682,41 +682,22 @@ exports.createTask = async (req, res) => {
       return res.status(400).json({ message: normalizedDeliverables.message });
     }
 
-    const adminOrganization = await findAdminOrg(req.user._id, req.query?.orgId);
-    const [patient, assignedUser] = await Promise.all([
-      patientId
-        ? Patient.findById(patientId).select('_id organization').lean()
-        : Promise.resolve(null),
-      User.findById(assignee)
-        .select('_id role organization')
-        .populate('role', 'name')
-        .lean()
-    ]);
+    const scope = await getTaskWriteScope(req, ['admin']);
+    if (!scope.ok) return res.status(scope.status).json({ message: scope.message });
+    const ids = validateTaskWriteIds(req.body, ['patientId', 'assigneeId', 'nurseId', 'caretakerId']);
+    if (!ids.ok) return res.status(ids.status).json({ message: ids.message });
 
-    if (patientId && !patient) return res.status(404).json({ message: 'Patient not found' });
-    if (!assignedUser) return res.status(404).json({ message: 'Assignee not found' });
+    const links = validateTaskWriteLinks(scope, {
+      patient: patientId || null, assignee,
+      relatedStaff: normalizedRelatedStaff.value || [], setBy: req.user._id
+    }, { extraStaff: [assigneeId, nurseId, caretakerId] });
+    if (!links.ok) return res.status(links.status).json({ message: links.message });
 
-    const assignedRole = assignedUser.role?.name
-      ? String(assignedUser.role.name).toLowerCase()
-      : null;
-    if (!TASK_STAFF_ROLES.includes(assignedRole)) {
-      return res.status(400).json({ message: 'Assignee must be a staff member' });
-    }
-    if (!userBelongsToOrganization(assignedUser, adminOrganization)) {
-      return res.status(403).json({
-        message: 'Admins can only assign tasks to users in their organization'
-      });
-    }
-    if (patient && (!patient.organization || !assertSameOrg(adminOrganization, patient))) {
-      return res.status(403).json({
-        message: 'Patient does not belong to the admin organization'
-      });
-    }
+    const assigneeAccess = await validateAdminAssignee(assignee);
+    if (!assigneeAccess.ok) return res.status(assigneeAccess.status).json({ message: assigneeAccess.message });
 
     const relatedStaffAccess = await validateAdminRelatedStaff(
-      normalizedRelatedStaff.value || [],
-      assignee,
-      adminOrganization
+      normalizedRelatedStaff.value || [], assignee
     );
     if (!relatedStaffAccess.ok) {
       return res.status(relatedStaffAccess.status).json({ message: relatedStaffAccess.message });
@@ -848,10 +829,17 @@ exports.updateTask = async (req, res) => {
     } = req.body;
     const nextAssignee = assigneeId || nurseId || caretakerId;
     const hasPatientUpdate = Object.prototype.hasOwnProperty.call(req.body, 'patientId');
-    const existingTask = await Task.findById(taskId).select('assignee relatedStaff').lean();
+    const access = await getTaskForWrite(req, taskId, ['admin']);
+    if (!access.ok) return res.status(access.status).json({ message: access.message });
+    const { task: existingTask, scope, filter, organizationId } = access;
+    const ids = validateTaskWriteIds(req.body, ['patientId', 'assigneeId', 'nurseId', 'caretakerId']);
+    if (!ids.ok) return res.status(ids.status).json({ message: ids.message });
 
-    if (!existingTask) {
-      return res.status(404).json({ message: 'Task not found' });
+    const hasAssigneeUpdate = ['assigneeId', 'nurseId', 'caretakerId'].some(
+      key => Object.prototype.hasOwnProperty.call(req.body, key)
+    );
+    if (hasAssigneeUpdate && !nextAssignee) {
+      return res.status(400).json({ message: 'A task must have one assignee' });
     }
 
     const normalizedRelatedStaff = normalizeRelatedStaffIds(relatedStaffIds);
@@ -869,24 +857,27 @@ exports.updateTask = async (req, res) => {
       return res.status(400).json({ message: normalizedDeliverables.message });
     }
 
-    if (hasPatientUpdate && patientId) {
-      const patient = await Patient.findById(patientId).select('_id').lean();
-      if (!patient) return res.status(404).json({ message: 'Patient not found' });
-    }
-
-    if (nextAssignee) {
-      const assignedUser = await User.findById(nextAssignee).select('_id').lean();
-      if (!assignedUser) return res.status(404).json({ message: 'Assignee not found' });
-    }
-
-    const targetAssignee = nextAssignee || existingTask.assignee;
+    const targetAssignee = nextAssignee || existingTask.assignee ||
+      existingTask.nurse_id || existingTask.caretaker;
     const targetRelatedStaff = normalizedRelatedStaff.value !== undefined
       ? normalizedRelatedStaff.value
       : (existingTask.relatedStaff || []);
-    if (normalizedRelatedStaff.value !== undefined || nextAssignee) {
+    const links = validateTaskWriteLinks(scope, {
+      ...existingTask,
+      patient: hasPatientUpdate ? (patientId || null) : existingTask.patient,
+      assignee: targetAssignee,
+      relatedStaff: targetRelatedStaff
+    }, { organizationId, extraStaff: [assigneeId, nurseId, caretakerId] });
+    if (!links.ok) return res.status(links.status).json({ message: links.message });
+
+    if (nextAssignee) {
+      const assigneeAccess = await validateAdminAssignee(nextAssignee);
+      if (!assigneeAccess.ok) return res.status(assigneeAccess.status).json({ message: assigneeAccess.message });
+    }
+
+    if (normalizedRelatedStaff.value !== undefined || nextAssignee || hasPatientUpdate) {
       const relatedStaffAccess = await validateAdminRelatedStaff(
-        targetRelatedStaff,
-        targetAssignee
+        targetRelatedStaff, targetAssignee
       );
       if (!relatedStaffAccess.ok) {
         return res.status(relatedStaffAccess.status).json({ message: relatedStaffAccess.message });
@@ -908,7 +899,8 @@ exports.updateTask = async (req, res) => {
       updated_at: Date.now()
     };
 
-    const updatedTask = await Task.findByIdAndUpdate(taskId, updateData, { new: true, runValidators: true });
+    const updatedTask = await Task.findOneAndUpdate(filter, updateData, { new: true, runValidators: true });
+    if (!updatedTask) return res.status(404).json({ message: 'Task not found or changed' });
 
     Promise.resolve(
       notifyRules.taskUpdated({
@@ -958,7 +950,10 @@ exports.deleteTask = async (req, res) => {
   try {
     const { taskId } = req.params;
 
-    const deletedTask = await Task.findByIdAndDelete(taskId);
+    const access = await getTaskForWrite(req, taskId, ['admin']);
+    if (!access.ok) return res.status(access.status).json({ message: access.message });
+
+    const deletedTask = await Task.findOneAndDelete(access.filter).select('+caretaker +nurse_id');
 
     if (!deletedTask) {
       return res.status(404).json({ message: 'Task not found' });
