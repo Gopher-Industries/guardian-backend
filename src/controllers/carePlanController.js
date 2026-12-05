@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const CarePlan = require('../models/CarePlan');
 const Patient = require('../models/Patient');
 const Task = require('../models/Task');
+const { getTaskOrganizationScope, isObjectId, sameId } = require('../utils/taskAccess');
 const User = require('../models/User');
 const notifyRules = require('../services/notifyRules');
 const {
@@ -29,8 +30,22 @@ function notify(promise) {
   Promise.resolve(promise).catch(() => {});
 }
 
-function populateCarePlan(query) {
-  POPULATE_OPTIONS.forEach(option => query.populate(option));
+function populateCarePlan(query, scope) {
+  POPULATE_OPTIONS.forEach(option => {
+    if (option.path === 'tasks') {
+      query.populate({
+        ...option,
+        match: plan => ({
+          $and: [
+            scope.filter,
+            { patient: plan.patient?._id || plan.patient }
+          ]
+        })
+      });
+    } else {
+      query.populate(option);
+    }
+  });
   return query;
 }
 
@@ -44,9 +59,16 @@ async function getRequestUserRole(req) {
   return user?.role?.name ? String(user.role.name).toLowerCase() : null;
 }
 
-async function getPatientForRequest(req, patientId) {
-  if (!isValidObjectId(patientId)) {
+async function getPatientForRequest(req, patientId, taskScope) {
+  if (!isObjectId(String(patientId || ''))) {
     return { ok: false, status: 400, message: 'patientId must be a valid ID' };
+  }
+
+  const scope = taskScope || await getTaskOrganizationScope(req);
+  if (!scope.ok) return scope;
+
+  if (!scope.patientIds.some(id => sameId(id, String(patientId).toLowerCase()))) {
+    return { ok: false, status: 404, message: 'Patient not found' };
   }
 
   const role = await getRequestUserRole(req);
@@ -56,7 +78,7 @@ async function getPatientForRequest(req, patientId) {
       .lean();
 
     if (!patient) return { ok: false, status: 404, message: 'Patient not found' };
-    return { ok: true, patient };
+    return { ok: true, patient, scope };
   }
 
   const access = await validateAccessiblePatient(req.user._id, patientId);
@@ -67,30 +89,33 @@ async function getPatientForRequest(req, patientId) {
   const patient = await Patient.findById(access.patient._id)
     .select('_id caretaker assignedNurses')
     .lean();
-  return { ok: true, patient };
+  return { ok: true, patient, scope };
 }
 
 async function getScopedPatientFilter(req, patientId) {
-  const role = await getRequestUserRole(req);
+  const scope = await getTaskOrganizationScope(req);
+  if (!scope.ok) return scope;
 
-  if (role === 'admin') {
-    if (!patientId) return { ok: true, filter: {} };
-    const patientAccess = await getPatientForRequest(req, patientId);
+  if (patientId !== undefined) {
+    if (!isObjectId(patientId)) {
+      return { ok: false, status: 400, message: 'patientId must be a valid ID' };
+    }
+    const patientAccess = await getPatientForRequest(req, patientId, scope);
     if (!patientAccess.ok) return patientAccess;
-    return { ok: true, filter: { patient: patientAccess.patient._id } };
+    return { ok: true, filter: { patient: patientAccess.patient._id }, scope };
   }
 
-  if (patientId) {
-    const access = await validateAccessiblePatient(req.user._id, patientId);
-    if (!access.ok) return { ok: false, status: access.status, message: access.error };
-    return { ok: true, filter: { patient: access.patient._id } };
+  let patientIds = scope.patientIds;
+  if (scope.roleName !== 'admin') {
+    const accessible = await getAccessiblePatientIds(req.user._id);
+    const accessibleIds = new Set(accessible.map(String));
+    patientIds = patientIds.filter(id => accessibleIds.has(String(id)));
   }
 
-  const patientIds = await getAccessiblePatientIds(req.user._id);
-  return { ok: true, filter: { patient: { $in: patientIds } } };
+  return { ok: true, filter: { patient: { $in: patientIds } }, scope };
 }
 
-async function validateTasksForPatient(taskIds = [], patientId) {
+async function validateTasksForPatient(taskIds = [], patientId, scope) {
   if (!Array.isArray(taskIds)) {
     return { ok: false, status: 400, message: 'tasks must be an array' };
   }
@@ -101,7 +126,9 @@ async function validateTasksForPatient(taskIds = [], patientId) {
     return { ok: false, status: 400, message: 'tasks must contain valid task IDs' };
   }
 
-  const tasks = await Task.find({ _id: { $in: taskIds } })
+  const tasks = await Task.find({
+    $and: [scope.filter, { _id: { $in: taskIds } }]
+  })
     .select('_id patient assignee')
     .lean();
 
@@ -170,7 +197,7 @@ exports.createCarePlan = async (req, res) => {
     const patientAccess = await getPatientForRequest(req, patientId);
     if (!patientAccess.ok) return res.status(patientAccess.status).json({ message: patientAccess.message });
 
-    const taskAccess = await validateTasksForPatient(tasks, patientId);
+    const taskAccess = await validateTasksForPatient(tasks, patientId, patientAccess.scope);
     if (!taskAccess.ok) return res.status(taskAccess.status).json({ message: taskAccess.message });
 
     const fieldsAccess = validateCarePlanFields(req.body);
@@ -192,7 +219,7 @@ exports.createCarePlan = async (req, res) => {
       actorId: req.user?._id
     }));
 
-    const created = await populateCarePlan(CarePlan.findById(carePlan._id));
+    const created = await populateCarePlan(CarePlan.findById(carePlan._id), patientAccess.scope);
     return res.status(201).json({ message: 'Care plan created', carePlan: created });
   } catch (error) {
     return res.status(500).json({ message: 'Error creating care plan', details: error.message });
@@ -221,7 +248,8 @@ exports.getAllCarePlans = async (req, res) => {
         CarePlan.find(query)
           .sort({ created_at: -1 })
           .skip(skip)
-          .limit(limitNum)
+          .limit(limitNum),
+        scoped.scope
       ),
       CarePlan.countDocuments(query)
     ]);
@@ -247,11 +275,14 @@ exports.getCarePlanById = async (req, res) => {
       return res.status(400).json({ message: 'carePlanId must be a valid ID' });
     }
 
-    const carePlan = await populateCarePlan(CarePlan.findById(carePlanId));
-    if (!carePlan) return res.status(404).json({ message: 'Care plan not found' });
+    const scoped = await getScopedPatientFilter(req);
+    if (!scoped.ok) return res.status(scoped.status).json({ message: scoped.message });
 
-    const patientAccess = await getPatientForRequest(req, carePlan.patient._id);
-    if (!patientAccess.ok) return res.status(patientAccess.status).json({ message: patientAccess.message });
+    const carePlan = await populateCarePlan(
+      CarePlan.findOne({ $and: [scoped.filter, { _id: carePlanId }] }),
+      scoped.scope
+    );
+    if (!carePlan) return res.status(404).json({ message: 'Care plan not found' });
 
     return res.status(200).json({ carePlan });
   } catch (error) {
@@ -266,7 +297,7 @@ exports.getCarePlanByPatient = async (req, res) => {
     if (!scoped.ok) return res.status(scoped.status).json({ message: scoped.message });
 
     const carePlans = await populateCarePlan(
-      CarePlan.find(scoped.filter).sort({ created_at: -1 })
+      CarePlan.find(scoped.filter).sort({ created_at: -1 }), scoped.scope
     );
 
     return res.status(200).json(carePlans);
@@ -294,7 +325,7 @@ exports.updateCarePlan = async (req, res) => {
 
     const nextPatientId = patientId || patient || existingCarePlan.patient;
     const nextPatientAccess = (patientId || patient)
-      ? await getPatientForRequest(req, nextPatientId)
+      ? await getPatientForRequest(req, nextPatientId, currentPatientAccess.scope)
       : currentPatientAccess;
 
     if (!nextPatientAccess.ok) {
@@ -302,7 +333,7 @@ exports.updateCarePlan = async (req, res) => {
     }
 
     const nextTasks = tasks === undefined ? existingCarePlan.tasks : tasks;
-    const taskAccess = await validateTasksForPatient(nextTasks || [], nextPatientId);
+    const taskAccess = await validateTasksForPatient(nextTasks || [], nextPatientId, nextPatientAccess.scope);
     if (!taskAccess.ok) return res.status(taskAccess.status).json({ message: taskAccess.message });
 
     const fieldsAccess = validateCarePlanFields(req.body);
@@ -314,7 +345,8 @@ exports.updateCarePlan = async (req, res) => {
     if (tasks !== undefined) updates.tasks = tasks;
 
     const carePlan = await populateCarePlan(
-      CarePlan.findByIdAndUpdate(carePlanId, updates, { new: true, runValidators: true })
+      CarePlan.findByIdAndUpdate(carePlanId, updates, { new: true, runValidators: true }),
+      nextPatientAccess.scope
     );
 
     notify(notifyRules.carePlanUpdated({
@@ -338,11 +370,16 @@ exports.deleteCarePlan = async (req, res) => {
       return res.status(400).json({ message: 'carePlanId must be a valid ID' });
     }
 
-    const carePlan = await CarePlan.findById(carePlanId).populate('tasks');
+    const carePlan = await CarePlan.findById(carePlanId);
     if (!carePlan) return res.status(404).json({ message: 'Care plan not found' });
 
     const patientAccess = await getPatientForRequest(req, carePlan.patient);
     if (!patientAccess.ok) return res.status(patientAccess.status).json({ message: patientAccess.message });
+
+    await carePlan.populate({
+      path: 'tasks',
+      match: { $and: [patientAccess.scope.filter, { patient: carePlan.patient }] }
+    });
 
     await carePlan.deleteOne();
 

@@ -10,6 +10,11 @@ const PatientLog = require('../models/PatientLog');
 const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
 const { findAdminOrg, assertSameOrg, isUserInOrg } = require('../services/orgService');
+const {
+  getTaskOrganizationScope,
+  isObjectId,
+  sameId
+} = require('../utils/taskAccess');
 
 const SUPPORT_TICKET_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
 const TASK_STAFF_ROLES = ['admin', 'caretaker', 'nurse', 'doctor'];
@@ -215,28 +220,74 @@ async function validateAdminRelatedStaff(relatedStaffIds, assigneeId, organizati
  *       500:
  *         description: Error fetching patient overview
  */
+
 exports.getPatientOverview = async (req, res) => {
   try {
     const { patientId } = req.params;
 
-    const patientDetails = await Patient.findById(patientId)
+    if (!isObjectId(patientId)) {
+      return res.status(400).json({
+        message: 'Invalid patientId format'
+      });
+    }
+
+    const scope = await getTaskOrganizationScope(req);
+
+    if (!scope.ok) {
+      return res.status(scope.status).json({
+        message: scope.message
+      });
+    }
+
+    if (!scope.patientIds.some(id =>
+      sameId(id, patientId.toLowerCase()))) {
+      return res.status(404).json({
+        message: 'Patient not found'
+      });
+    }
+
+    const patientDetails = await Patient.findOne({
+      _id: patientId,
+      isDeleted: { $ne: true }
+    })
       .populate('caretaker')
       .populate('assignedNurses')
       .lean();
 
     if (!patientDetails) {
-      return res.status(404).json({ message: 'Patient not found' });
+      return res.status(404).json({
+        message: 'Patient not found'
+      });
     }
 
-    const healthRecords = await HealthRecord.find({ patient: patientId });
-    const tasks = await Task.find({ patient: patientId });
-    const carePlan = await CarePlan.findOne({ patient: patientId, status: 'active' })
+    const taskQuery = {
+      $and: [
+        scope.filter,
+        { patient: patientId }
+      ]
+    };
+
+    const healthRecords = await HealthRecord.find({
+      patient: patientId
+    });
+
+    const tasks = await Task.find(taskQuery);
+
+    const carePlan = await CarePlan.findOne({
+      patient: patientId,
+      status: 'active'
+    })
       .sort({ created_at: -1 })
-      .populate('tasks')
+      .populate({
+        path: 'tasks',
+        match: taskQuery
+      })
       .lean();
 
     const taskCompletionRate = tasks.length
-      ? (tasks.filter(task => task.status === 'completed').length / tasks.length) * 100
+      ? (tasks.filter(task =>
+          task.status === 'completed').length /
+          tasks.length) * 100
       : 0;
 
     return res.status(200).json({
@@ -244,12 +295,13 @@ exports.getPatientOverview = async (req, res) => {
       healthRecords,
       carePlan,
       tasks,
-      taskCompletionRate,
+      taskCompletionRate
     });
+
   } catch (error) {
     return res.status(500).json({
       message: 'Error fetching patient overview',
-      details: error.message,
+      details: error.message
     });
   }
 };
@@ -954,6 +1006,15 @@ exports.deleteTask = async (req, res) => {
  */
 exports.getDashboardSummary = async (req, res) => {
   try {
+    const scope = await getTaskOrganizationScope(req);
+
+    if (!scope.ok) {
+      return res.status(scope.status).json({
+        message: scope.message
+      });
+    }
+
+    const taskQuery = scope.filter;
     const now = new Date();
     const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
 
@@ -990,12 +1051,21 @@ exports.getDashboardSummary = async (req, res) => {
       User.countDocuments({ role: nurseRole?._id }),
       User.countDocuments({ role: caretakerRole?._id }),
       User.countDocuments({ approvalStatus: 'pending' }),
-      Task.countDocuments(),
-      Task.countDocuments({ status: 'completed' }),
-      Task.countDocuments({ status: 'in progress' }),
+      Task.countDocuments(taskQuery),
       Task.countDocuments({
-        status: { $ne: 'completed' },
-        dueDate: { $lt: now },
+        $and: [taskQuery, { status: 'completed' }]
+      }),
+      Task.countDocuments({
+        $and: [taskQuery, { status: 'in progress' }]
+      }),
+      Task.countDocuments({
+        $and: [
+          taskQuery,
+          {
+            status: { $ne: 'completed' },
+            dueDate: { $lt: now }
+          }
+        ]
       }),
       PatientLog.countDocuments({
         createdAt: { $gte: sevenDaysAgo },
