@@ -6,7 +6,7 @@ const chaiHttp = require('chai-http');
 const mongoose = require('mongoose');
 
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { seedRoles, createUser, createPatient, authHeader } = require('./helpers/fixtures.cjs');
+const { seedRoles, createUser, createPatient, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 const User = require('../models/User');
 
 chai.use(chaiHttp);
@@ -116,12 +116,111 @@ describe('doctor controller flow', function () {
     expect(success.body.pagination.page).to.equal(1);
   });
 
+  // This checks that the doctor can access their own organisation's patient despite pending approval,
+  // patients belonging to another organisation are excluded, and independent patients are excluded
+  it('limits doctor patient lists to active organisation memberships', async () => {
+    const roles = await seedRoles();
+
+    const orgA = await createOrganization({ name: 'Doctor List Org A' });
+    const orgB = await createOrganization({ name: 'Doctor List Org B' });
+
+    const doctor = await createUser({
+      fullname: 'Pending Org Doctor',
+      email: 'pending-org-doctor@example.com',
+      role: roles.doctor,
+      organization: orgA._id,
+      approvalStatus: 'pending',
+    });
+
+    await orgA.constructor.updateOne(
+      { _id: orgA._id },
+      { $addToSet: { staff: doctor._id } }
+    );
+
+    const patientA = await createPatient({
+      fullname: 'Org A Patient',
+      caretaker: await createUser({
+        fullname: 'Org A Caretaker',
+        email: 'org-a-caretaker@example.com',
+        role: roles.caretaker,
+      }),
+      assignedDoctor: doctor,
+      organization: orgA._id,
+    });
+
+    await createPatient({
+      fullname: 'Org B Patient',
+      caretaker: await createUser({
+        fullname: 'Org B Caretaker',
+        email: 'org-b-caretaker@example.com',
+        role: roles.caretaker,
+      }),
+      assignedDoctor: doctor,
+      organization: orgB._id,
+    });
+
+    await createPatient({
+      fullname: 'Independent Patient',
+      caretaker: await createUser({
+        fullname: 'Independent Caretaker',
+        email: 'independent-caretaker@example.com',
+        role: roles.caretaker,
+      }),
+      assignedDoctor: doctor,
+    });
+
+    const app = freshApp();
+    const response = await chai
+      .request(app)
+      .get(`/api/v1/doctors/${doctor._id}/patients?page=1&limit=10`)
+      .set('Authorization', authHeader(doctor));
+
+    expect(response).to.have.status(200);
+    expect(response.body.patients).to.have.length(1);
+    expect(response.body.patients[0]._id).to.equal(patientA._id.toString());
+    expect(response.body.pagination.total).to.equal(1);
+  });
+
   it('covers direct assign doctor validation, missing doctor, assign and unassign branches', async () => {
     const roles = await seedRoles();
     const caretaker = await createUser({ fullname: 'Assign Doctor Caretaker', email: 'assign-doctor-caretaker@example.com', role: roles.caretaker });
     const doctor = await createUser({ fullname: 'Assignable Doctor', email: 'assignable-doctor@example.com', role: roles.doctor });
     const nurse = await createUser({ fullname: 'Not Assignable Nurse', email: 'not-assignable-nurse@example.com', role: roles.nurse });
     const patient = await createPatient({ fullname: 'Doctor Assign Patient', caretaker });
+    // Create organisation A patient and doctors belonging to organisations A and B
+    const orgA = await createOrganization({ name: 'Doctor Org A' });
+    const orgB = await createOrganization({ name: 'Doctor Org B' });
+
+    const orgDoctorA = await createUser({
+      fullname: 'Org A Doctor',
+      email: 'org-a-doctor@example.com',
+      role: roles.doctor,
+      organization: orgA._id,
+    });
+
+    const orgDoctorB = await createUser({
+      fullname: 'Org B Doctor',
+      email: 'org-b-doctor@example.com',
+      role: roles.doctor,
+      organization: orgB._id,
+    });
+
+    await orgA.constructor.updateOne(
+      { _id: orgA._id },
+      { $addToSet: { staff: orgDoctorA._id } }
+    );
+
+    await orgB.constructor.updateOne(
+      { _id: orgB._id },
+      { $addToSet: { staff: orgDoctorB._id } }
+    );
+
+    const orgPatient = await createPatient({
+      fullname: 'Org A Patient',
+      caretaker,
+      organization: orgA._id,
+    });
+
     const doctorController = freshDoctorController();
 
     let res = mockRes();
@@ -145,5 +244,25 @@ describe('doctor controller flow', function () {
     await doctorController.assignDoctorToPatient({ params: { patientId: patient._id }, body: { doctorId: null } }, res);
     expect(res.statusCode).to.equal(200);
     expect(res.body.message).to.equal('Doctor unassigned');
+
+    // Doctor from the same organisation can be assigned.
+    res = mockRes();
+    await doctorController.assignDoctorToPatient(
+      { params: { patientId: orgPatient._id }, body: { doctorId: orgDoctorA._id } },
+      res
+    );
+    expect(res.statusCode).to.equal(200);
+
+    // Doctor from another organisation must be rejected.
+    res = mockRes();
+    await doctorController.assignDoctorToPatient(
+      { params: { patientId: orgPatient._id }, body: { doctorId: orgDoctorB._id } },
+      res
+    );
+    expect(res.statusCode).to.equal(400);
+
+    // Patient assignment must remain unchanged after rejection.
+    const unchangedPatient = await patient.constructor.findById(orgPatient._id);
+    expect(unchangedPatient.assignedDoctor.toString()).to.equal(orgDoctorA._id.toString());
   });
 });
