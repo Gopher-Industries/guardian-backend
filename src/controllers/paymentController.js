@@ -78,7 +78,7 @@ exports.recordPayment = async (req, res) => {
         amount: payment.amount,
         recorded_at: payment.recorded_at,
         recorded_by: payment.recorded_by,
-        organisation: AdminOrg.organisation
+        // organisation: AdminOrg.organisation
       },
       billing: {
         _id: billing._id,
