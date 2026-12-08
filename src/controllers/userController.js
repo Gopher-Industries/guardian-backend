@@ -215,7 +215,7 @@ exports.login = async (req, res) => {
     if (!user) return res.status(400).json({ error: 'Incorrect email and password combination' });
 
     if (user.failedLoginAttempts !== null && user.failedLoginAttempts !== undefined && user.failedLoginAttempts > 4) {
-      return res.status(400).json({ error: 'Your account has been flagged and locked. Please reset your password' });
+      return res.status(400).json({ error: 'Incorrect email and password combination' });
     }
 
     const isValidPassword = await bcrypt.compare(req.body.password, user.password_hash);
@@ -503,7 +503,13 @@ exports.requestPasswordReset = async (req, res) => {
 
     const token = jwt.sign({ _id: user._id }, process.env.JWT_SECRET, { expiresIn: '15m' });
 
-    const firstName = user.fullname.split(" ")[0];
+    const firstName = user.fullname ? user.fullname.split(" ")[0] : "";
+
+    try {
+      await sendPasswordResetEmail(email, firstName, token);
+    } catch (mailError) {
+      console.error('Failed to send password reset email:', mailError);
+    }
 
     // Send the token to the user's email
     await sendPasswordResetEmail(email, firstName, token);
