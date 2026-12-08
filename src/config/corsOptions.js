@@ -70,9 +70,20 @@ function buildSocketCorsOptions(env = process.env) {
   };
 }
 
+// socket.io's cors option only adds headers, and browsers don't apply CORS
+// to WebSockets, so any website could still open a WebSocket connection.
+// allowRequest runs on every handshake and upgrade and refuses unlisted
+// websites. Requests with no Origin header are still allowed, as above.
+function buildSocketAllowRequest(env = process.env) {
+  return (req, callback) => {
+    callback(null, isOriginAllowed(req.headers.origin, env));
+  };
+}
+
 module.exports = {
   buildCorsOptions,
   buildSocketCorsOptions,
+  buildSocketAllowRequest,
   isOriginAllowed,
   getAllowedOrigins,
   parseOrigins,

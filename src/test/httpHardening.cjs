@@ -4,9 +4,18 @@ const chai = require('chai');
 const chaiHttp = require('chai-http');
 const express = require('express');
 const cors = require('cors');
+const http = require('http');
+const { Server } = require('socket.io');
+const { io: ioClient } = require('socket.io-client');
 
 const securityHeaders = require('../middleware/securityHeaders');
-const { buildCorsOptions, isOriginAllowed, getAllowedOrigins } = require('../config/corsOptions');
+const {
+  buildCorsOptions,
+  buildSocketCorsOptions,
+  buildSocketAllowRequest,
+  isOriginAllowed,
+  getAllowedOrigins,
+} = require('../config/corsOptions');
 
 chai.use(chaiHttp);
 const { expect } = chai;
@@ -98,6 +107,70 @@ describe('http hardening', () => {
     it('keeps the old allow-all behaviour when nothing is configured', () => {
       expect(getAllowedOrigins({ NODE_ENV: 'production' })).to.equal(null);
       expect(isOriginAllowed('https://anything.example.com', { NODE_ENV: 'test' })).to.equal(true);
+    });
+  });
+
+  describe('Socket.IO handshakes', () => {
+    const prodEnv = {
+      NODE_ENV: 'production',
+      CORS_ALLOWED_ORIGINS: 'https://dashboard.example.org',
+    };
+    let httpServer;
+    let io;
+    let url;
+
+    // A socket.io server wired the same way as server.js.
+    before((done) => {
+      httpServer = http.createServer();
+      io = new Server(httpServer, {
+        cors: buildSocketCorsOptions(prodEnv),
+        allowRequest: buildSocketAllowRequest(prodEnv),
+      });
+      httpServer.listen(0, '127.0.0.1', () => {
+        url = `http://127.0.0.1:${httpServer.address().port}`;
+        done();
+      });
+    });
+
+    after((done) => {
+      io.close();
+      httpServer.close(() => done());
+    });
+
+    // Resolves 'connected' or 'refused'.
+    function tryConnect(transport, origin) {
+      return new Promise((resolve) => {
+        const socket = ioClient(url, {
+          transports: [transport],
+          reconnection: false,
+          timeout: 3000,
+          extraHeaders: origin ? { Origin: origin } : {},
+        });
+        socket.on('connect', () => {
+          socket.close();
+          resolve('connected');
+        });
+        socket.on('connect_error', () => {
+          socket.close();
+          resolve('refused');
+        });
+      });
+    }
+
+    it('refuses a WebSocket handshake from an unlisted website', async () => {
+      expect(await tryConnect('websocket', 'https://evil.example.com')).to.equal('refused');
+    });
+
+    it('refuses HTTP polling from an unlisted website', async () => {
+      expect(await tryConnect('polling', 'https://evil.example.com')).to.equal('refused');
+    });
+
+    it('accepts a WebSocket handshake from a listed website', async () => {
+      expect(await tryConnect('websocket', 'https://dashboard.example.org')).to.equal('connected');
+    });
+
+    it('accepts clients that send no Origin (Android app, server calls)', async () => {
+      expect(await tryConnect('websocket')).to.equal('connected');
     });
   });
 });

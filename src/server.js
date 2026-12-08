@@ -11,7 +11,11 @@ const http = require('http');
 const socketIO = require('socket.io');
 const cors = require('cors');
 const securityHeaders = require('./middleware/securityHeaders');
-const { buildCorsOptions, buildSocketCorsOptions } = require('./config/corsOptions');
+const {
+  buildCorsOptions,
+  buildSocketCorsOptions,
+  buildSocketAllowRequest,
+} = require('./config/corsOptions');
 
 const swaggerUi = require('swagger-ui-express');
 const { setEmit } = require('../socket');
@@ -326,7 +330,9 @@ app.get('/', (req, res) => {
 const server = http.createServer(app);
 
 const io = socketIO(server, {
-  cors: buildSocketCorsOptions()
+  cors: buildSocketCorsOptions(),
+  // Also check the Origin on WebSocket handshakes (see config/corsOptions.js)
+  allowRequest: buildSocketAllowRequest()
 });
 
 const connectedUsers = Object.create(null);
