@@ -162,24 +162,23 @@ describe('auth controller flow', function () {
       password: DEFAULT_PASSWORD,
     });
 
-    const genericResetMessage = {
-      message:'If an account matches that email address, we have sent a password reset link'
-    };
-
     let res = makeRes();
-    await userController.requestPasswordReset({ body: {email: 'unregisteredemail@example.com' } }, res);
-    expect(res.statusCode).to.equal(200);
-    expect(res.body).to.deep.equal(genericResetMessage)
+    await userController.requestPasswordReset({ body: {} }, res);
+    expect(res.statusCode).to.equal(400);
 
     res = makeRes();
     await userController.requestPasswordReset({ body: { email: 'missing@example.com' } }, res);
     expect(res.statusCode).to.equal(200);
-    expect(res.body).to.deep.equal(genericResetMessage)
+    expect(res.body).to.deep.equal({
+      message: 'If an account matches that email address, we have sent a password reset link',
+    })
 
     res = makeRes();
     await userController.requestPasswordReset({ body: { email: user.email } }, res);
     expect(res.statusCode).to.equal(200);
-    expect(res.body).to.deep.equal(genericResetMessage)
+    expect(res.body).to.deep.equal({
+      message: 'If an account matches that email address, we have sent a password reset link',
+    });
 
     const token = jwt.sign({ _id: user._id }, process.env.JWT_SECRET, { expiresIn: '15m' });
 
