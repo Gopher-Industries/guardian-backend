@@ -8,6 +8,8 @@ const User = require('../models/User');
 const { USER_ADMIN_LIST_FIELDS } = require('../utils/userFields');
 const checkPasswordExpiry = require('../middleware/checkPasswordExpiry');
 const { registerSchema, loginSchema, validationMiddleware } = require('../middleware/validationMiddleware');
+const verifyRole = require('../middleware/verifyRole');
+const verifyApprovalScope = require('../middleware/verifyApprovalScope');
 
 
 /**
@@ -106,6 +108,8 @@ router.post('/register', validationMiddleware(registerSchema), userController.re
  *         description: User is already approved or is not pending
  *       401:
  *         description: Unauthorized
+ *       403:
+ *         description: The caller lacks the required role or organisation permissions.
  *       404:
  *         description: User not found
  *       500:
@@ -114,8 +118,11 @@ router.post('/register', validationMiddleware(registerSchema), userController.re
 router.patch(
   '/approve/:userId',
   verifyToken,
+  verifyRole(['admin']),
+  verifyApprovalScope,
   userController.approveUser
 );
+
 /**
  * @openapi
  * /api/v1/auth/login:
@@ -331,7 +338,9 @@ router.post('/change-password', verifyToken, userController.changePassword);
  *       - Authentication
  *     summary: Request a password reset
  *     description: >
- *       Sends a password reset link to the provided email address.
+ *       Sends a password reset link if the email address is registered.
+ *       Registered and unregistered email addresses receive the same
+ *       HTTP 200 response to prevent account enumeration.
  *       No authentication required.
  *     requestBody:
  *       required: true
@@ -343,25 +352,21 @@ router.post('/change-password', verifyToken, userController.changePassword);
  *             email: "john.doe@guardianmonitor.com"
  *     responses:
  *       200:
- *         description: Reset link sent successfully
+ *         description: >
+ *           Returned for both registered and unregistered email addresses.
+ *           Both receive the same generic response message.
  *         content:
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/SuccessMessage'
  *             example:
- *               message: "Password reset link sent to john.doe@guardianmonitor.com"
+ *               message: "If an account matches that email address, we have sent a password reset link"
  *       400:
  *         description: Missing or invalid email
  *         content:
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/ValidationError'
- *       404:
- *         description: No account found with this email
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/NotFoundError'
  *       500:
  *         description: Internal server error
  *         content:
