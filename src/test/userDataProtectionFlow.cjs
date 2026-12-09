@@ -13,7 +13,7 @@ const chai = require('chai');
 const chaiHttp = require('chai-http');
 
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { seedRoles, createUser, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
+const { seedRoles, createUser, createOrganization, createPatient, authHeader } = require('./helpers/fixtures.cjs');
 const User = require('../models/User');
 const Organization = require('../models/Organization');
 
@@ -392,6 +392,62 @@ describe('user data protection: staff lists and search (Task B)', function () {
         expect(res, `${url} ${JSON.stringify(query)}`).to.have.status(400);
         expectNoSecrets(res);
       }
+    });
+
+    describe('patients inside a profile are limited to the admin\'s organisations', () => {
+      // A nurse and a caretaker who work in both organisations, with one
+      // patient in each and one patient with no organisation.
+      // Each admin should only see the patient in their own organisation.
+      beforeEach(async () => {
+        await Organization.updateOne({ _id: b.org._id }, { $addToSet: { staff: { $each: [a.nurse._id, a.caretaker._id] } } });
+        await createPatient({ fullname: 'Patient Alpha', caretaker: a.caretaker, assignedNurses: [a.nurse], organization: a.org });
+        await createPatient({ fullname: 'Patient Bravo', caretaker: a.caretaker, assignedNurses: [a.nurse], organization: b.org });
+        await createPatient({ fullname: 'Patient No Org', caretaker: a.caretaker, assignedNurses: [a.nurse] });
+      });
+
+      const patientNames = (record) => (record.assignedPatients || []).map((p) => p.fullname);
+
+      it('an admin sees only their own organisation\'s patients in a nurse profile', async () => {
+        const alpha = await profile('/api/v1/nurse/profile', { nurseId: String(a.nurse._id) }, a.admin);
+        expect(alpha).to.have.status(200);
+        expect(patientNames(alpha.body)).to.deep.equal(['Patient Alpha']);
+
+        const bravo = await profile('/api/v1/nurse/profile', { nurseId: String(a.nurse._id) }, b.admin);
+        expect(bravo).to.have.status(200);
+        expect(patientNames(bravo.body)).to.deep.equal(['Patient Bravo']);
+      });
+
+      it('an admin sees only their own organisation\'s patients in a caretaker profile', async () => {
+        const alpha = await profile('/api/v1/caretaker/profile', { caretakerId: String(a.caretaker._id) }, a.admin);
+        expect(alpha).to.have.status(200);
+        expect(patientNames(alpha.body)).to.deep.equal(['Patient Alpha']);
+
+        const bravo = await profile('/api/v1/caretaker/profile', { email: 'caretaker-alpha@test.local' }, b.admin);
+        expect(bravo).to.have.status(200);
+        expect(patientNames(bravo.body)).to.deep.equal(['Patient Bravo']);
+      });
+
+      it('admin staff lists also show only their own organisation\'s patients', async () => {
+        const nurses = await get('/api/v1/nurse/all', a.admin);
+        expect(nurses).to.have.status(200);
+        const nurse = nurses.body.nurses.find((n) => String(n._id) === String(a.nurse._id));
+        expect(patientNames(nurse)).to.deep.equal(['Patient Alpha']);
+
+        const caretakers = await get('/api/v1/caretaker', b.admin);
+        expect(caretakers).to.have.status(200);
+        const caretaker = caretakers.body.data.find((c) => String(c._id) === String(a.caretaker._id));
+        expect(patientNames(caretaker)).to.deep.equal(['Patient Bravo']);
+      });
+
+      it('nurses and caretakers still see all of their own patients', async () => {
+        const nurse = await profile('/api/v1/nurse/profile', { nurseId: String(a.nurse._id) }, a.nurse);
+        expect(nurse).to.have.status(200);
+        expect(patientNames(nurse.body)).to.have.members(['Patient Alpha', 'Patient Bravo', 'Patient No Org']);
+
+        const caretaker = await profile('/api/v1/caretaker/profile', { caretakerId: String(a.caretaker._id) }, a.caretaker);
+        expect(caretaker).to.have.status(200);
+        expect(patientNames(caretaker.body)).to.have.members(['Patient Alpha', 'Patient Bravo', 'Patient No Org']);
+      });
     });
 
     it('a freelance caretaker cannot read anyone else', async () => {

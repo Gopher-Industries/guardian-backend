@@ -14,8 +14,20 @@ function userListFields(isAdmin) {
   return isAdmin ? USER_ADMIN_LIST_FIELDS : USER_PUBLIC_FIELDS;
 }
 
+// Populate options for a staff member's assigned patients.
+// With orgIds, only patients in those organisations are included, so an
+// admin never sees patients from an organisation they do not manage
+// (for example, when a nurse works in two organisations).
+// Without orgIds (a user viewing their own profile), all are included.
+function assignedPatientsInScope(select, orgIds) {
+  const options = { path: 'assignedPatients', select };
+  if (orgIds) options.match = { organization: { $in: orgIds } };
+  return options;
+}
+
 module.exports = {
   USER_PUBLIC_FIELDS,
   USER_ADMIN_LIST_FIELDS,
   userListFields,
+  assignedPatientsInScope,
 };

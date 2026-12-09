@@ -3,7 +3,7 @@ const Role = require('../models/Role');
 const Patient = require('../models/Patient'); // only for population types
 const Task = require('../models/Task'); // only for dashboard summary
 const PatientLog = require('../models/PatientLog'); // only for population types
-const { userListFields } = require('../utils/userFields');
+const { userListFields, assignedPatientsInScope } = require('../utils/userFields');
 const escapeRegex = require('../utils/escapeRegex');
 const { resolveProfileAccess, isPlainText, isValidId } = require('../utils/profileAccess');
 
@@ -35,7 +35,7 @@ exports.getProfile = async (req, res) => {
     if (access.details) {
       profileQuery = profileQuery
         .populate('organization', 'name')
-        .populate('assignedPatients', 'fullname gender dateOfBirth');
+        .populate(assignedPatientsInScope('fullname gender dateOfBirth', access.orgIds));
     }
     const nurse = await profileQuery.lean();
 
@@ -90,7 +90,7 @@ exports.getAllNurses = async (req, res) => {
       User.find(filter)
         .select(userListFields(req.scope.isAdmin))
         .populate('role', 'name')
-        .populate(req.scope.isAdmin ? { path: 'assignedPatients', select: 'fullname gender dateOfBirth' } : [])
+        .populate(req.scope.isAdmin ? assignedPatientsInScope('fullname gender dateOfBirth', req.scope.orgIds) : [])
         .sort({ fullname: 1 })
         .skip((parseInt(page) - 1) * parseInt(limit))
         .limit(parseInt(limit))

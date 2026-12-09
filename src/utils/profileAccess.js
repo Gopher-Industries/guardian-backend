@@ -29,7 +29,7 @@ async function resolveProfileAccess(req, query, expectedRole) {
   if (!target) return null;
 
   if (String(target._id) === String(req.user._id)) {
-    return { userId: target._id, fields: '-password_hash -__v', details: true };
+    return { userId: target._id, fields: '-password_hash -__v', details: true, orgIds: null };
   }
 
   if (String(target.role?.name || '').toLowerCase() !== expectedRole) return null;
@@ -40,7 +40,7 @@ async function resolveProfileAccess(req, query, expectedRole) {
   const inSameOrg = scope.staffIds.some((id) => String(id) === String(target._id));
   if (!inSameOrg) return null;
 
-  return { userId: target._id, fields: userListFields(scope.isAdmin), details: scope.isAdmin };
+  return { userId: target._id, fields: userListFields(scope.isAdmin), details: scope.isAdmin, orgIds: scope.orgIds };
 }
 
 module.exports = { resolveProfileAccess, isPlainText, isValidId };

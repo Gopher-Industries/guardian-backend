@@ -6,7 +6,7 @@ const Patient = require('../models/Patient');
 const PatientLog = require('../models/PatientLog');
 const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
-const { userListFields } = require('../utils/userFields');
+const { userListFields, assignedPatientsInScope } = require('../utils/userFields');
 const escapeRegex = require('../utils/escapeRegex');
 const { resolveProfileAccess, isPlainText, isValidId } = require('../utils/profileAccess');
 
@@ -74,7 +74,7 @@ exports.getProfile = async (req, res) => {
     if (access.details) {
       profileQuery = profileQuery
         .populate("organization", "name")
-        .populate("assignedPatients", "fullname age gender");
+        .populate(assignedPatientsInScope("fullname age gender", access.orgIds));
     }
     const caretaker = await profileQuery.lean();
 
@@ -393,7 +393,7 @@ exports.getAllCaretakers = async (req, res) => {
   User.find(filter)
     .select(userListFields(req.scope.isAdmin))
     .populate("role", "name")
-    .populate(req.scope.isAdmin ? { path: "assignedPatients", select: "fullname gender dateOfBirth" } : [])
+    .populate(req.scope.isAdmin ? assignedPatientsInScope("fullname gender dateOfBirth", req.scope.orgIds) : [])
     .sort(sort)
     .skip(skip)
     .limit(limit)
