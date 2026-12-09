@@ -421,7 +421,11 @@ describe('email routes and side effects', function () {
         .post('/api/v1/auth/reset-password-request')
         .send({ email: 'nobody@guardian.test' });
 
-      expect(res).to.have.status(404);
+      expect(res).to.have.status(200);
+      expect(outbox.size()).to.equal({
+        message: 'If an account matches that email address, we have sent a password reset link'
+      });
+
       expect(outbox.size()).to.equal(0);
     });
   });

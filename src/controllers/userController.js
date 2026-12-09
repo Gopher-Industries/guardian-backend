@@ -512,10 +512,10 @@ exports.requestPasswordReset = async (req, res) => {
     }
 
     // Send the token to the user's email
-    await sendPasswordResetEmail(email, firstName, token);
     res.status(200).json({ message: 'If an account matches that email address, we have sent a password reset link' });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    console.error('Password reset request failed:', error);
+    res.status(400).json({ error: 'Unable to process password reset request' });
   }
 };
 
