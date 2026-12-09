@@ -461,13 +461,15 @@ exports.changePassword = async (req, res) => {
   }
 };
 
-
 /**
  * @swagger
  * /api/v1/auth/reset-password-request:
  *   post:
  *     summary: Request a password reset
- *     description: Sends a password reset link to the user's email.
+ *     description: >
+ *       Sends a password reset link if the email address is registered.
+ *       Registered and unregistered email addresses receive the same
+ *       HTTP 200 response to prevent account enumeration.
  *     tags:
  *       - Authentication
  *     requestBody:
@@ -482,10 +484,21 @@ exports.changePassword = async (req, res) => {
  *                 example: johndoe@example.com
  *     responses:
  *       200:
- *         description: Password reset link sent to the user's email.
- *       404:
- *         description: User not found.
+ *         description: >
+ *           Both registered and unregistered email addresses receive
+ *           the same generic response.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/SuccessMessage'
+ *             example:
+ *               message: "If an account matches that email address, we have sent a password reset link"
+ *       400:
+ *         description: Missing or invalid email.
+ *       500:
+ *         description: Internal server error.
  */
+
 exports.requestPasswordReset = async (req, res) => {
   try {
     const { email } = req.body;
@@ -497,7 +510,7 @@ exports.requestPasswordReset = async (req, res) => {
     const user = await User.findOne({ email });
 
     if (!user) {
-      // TODO? Maybe we should consider returning a success message so attackers can't brute force to find valid email addresses
+      // Returns a generic success response to prevent email enumeration.
       return res.status(200).send({ message: 'If an account matches that email address, we have sent a password reset link' });
     }
 
@@ -515,7 +528,7 @@ exports.requestPasswordReset = async (req, res) => {
     res.status(200).json({ message: 'If an account matches that email address, we have sent a password reset link' });
   } catch (error) {
     console.error('Password reset request failed:', error);
-    res.status(400).json({ error: 'Unable to process password reset request' });
+    res.status(500).json({ error: 'Unable to process password reset request' });
   }
 };
 
