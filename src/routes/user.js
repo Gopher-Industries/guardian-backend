@@ -334,7 +334,9 @@ router.post('/change-password', verifyToken, userController.changePassword);
  *       - Authentication
  *     summary: Request a password reset
  *     description: >
- *       Sends a password reset link to the provided email address.
+ *       Sends a password reset link if the email address is registered.
+ *       Registered and unregistered email addresses receive the same
+ *       HTTP 200 response to prevent account enumeration.
  *       No authentication required.
  *     requestBody:
  *       required: true
@@ -346,25 +348,21 @@ router.post('/change-password', verifyToken, userController.changePassword);
  *             email: "john.doe@guardianmonitor.com"
  *     responses:
  *       200:
- *         description: Reset link sent successfully
+ *         description: >
+ *           Returned for both registered and unregistered email addresses.
+ *           Both receive the same generic response message.
  *         content:
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/SuccessMessage'
  *             example:
- *               message: "Password reset link sent to john.doe@guardianmonitor.com"
+ *               message: "If an account matches that email address, we have sent a password reset link"
  *       400:
  *         description: Missing or invalid email
  *         content:
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/ValidationError'
- *       404:
- *         description: No account found with this email
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/NotFoundError'
  *       500:
  *         description: Internal server error
  *         content:
