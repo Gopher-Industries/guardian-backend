@@ -3,7 +3,6 @@ const router = express.Router();
 const userController = require('../controllers/userController');
 const verifyToken = require('../middleware/verifyToken');
 const requireOrgMember = require('../middleware/requireOrgMember');
-const verifyRole = require('../middleware/verifyRole');
 const User = require('../models/User');
 const { USER_ADMIN_LIST_FIELDS } = require('../utils/userFields');
 const checkPasswordExpiry = require('../middleware/checkPasswordExpiry');
