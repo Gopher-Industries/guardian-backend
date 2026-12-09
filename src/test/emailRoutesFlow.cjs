@@ -422,7 +422,8 @@ describe('email routes and side effects', function () {
         .send({ email: 'nobody@guardian.test' });
 
       expect(res).to.have.status(200);
-      expect(outbox.size()).to.equal({
+      
+      expect(res.body).to.deep.equal({
         message: 'If an account matches that email address, we have sent a password reset link'
       });
 
