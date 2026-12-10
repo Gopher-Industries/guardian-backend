@@ -41,6 +41,8 @@ function createTestApp() {
     ['/api/v1/orgs', '../../routes/orgRoutes'],
     ['/api/v1/resources', '../../routes/resourceRoutes'],
     ['/api/v1/email', '../../routes/emailRoutes'],
+    ['/api/v1/billing', '../../routes/billingRoutes'],
+    ['/api/v1/payment', '../../routes/paymentRoutes'],
   ];
 
   routeMounts.forEach(([mountPath, modulePath]) => {

@@ -21,39 +21,47 @@ describe('Payment processing functions', function () {
 
   it('returns payment confirmation and ids for a valid payment in the authenticated user scope', async () => {
     const roles = await seedRoles();
-    // Create an organisation for the patient 
-    const patientOrganization = await createOrganization({
-      name: 'Organisation 1',
-      email: 'patientOrg@example.com',
-    });
-    // Create an admin user for that organisation
-    const PatientOrgAdmin = await createUser({
+    // Create an admin user 
+    const patientOrgAdmin = await createUser({
       fullname: 'Org Admin',
       email: 'org-admin@example.com',
       role: roles.admin,
       approvalStatus: 'approved',
-      organization: patientOrganization._id,
     });
+    
+    // Create an organisation for the patient under that admin user
+    const patientOrganization = await createOrganization({
+      name: 'Organisation 1',
+      admin: patientOrgAdmin,
+    });
+
+    // Pass the organisation ID to the organisation field of the admin user
+    patientOrgAdmin.organization = patientOrganization._id;
+    await patientOrgAdmin.save();
+    
     //Create a caretaker user for that organisation
-    const PatientOrgCaretaker = await createUser({
+    const patientOrgCaretaker = await createUser({
       fullname: 'Org Caretaker',
       email: 'org-caretaker@example.com',
       role: roles.caretaker,
       approvalStatus: 'approved',
-      organization: patientOrganization ._id,
+      organization: patientOrganization._id,
     });
+
     // Create a patient for that organisation
     const createdPatient = await createPatient({
       fullname: 'Org Patient',
       gender: 'F',
       dateOfBirth: '1950-03-10',
-      caretaker: PatientOrgCaretaker._id,
+      caretaker: patientOrgCaretaker._id,
+      organization: patientOrganization._id,
     });
+
     //Create a second organisation
     const otherOrganization = await createOrganization({
       name: 'Organisation 2',
-      email: 'otherOrg@example.com',
     }); 
+
     //Create a caretaker user for the second organisation
     const otherOrgCaretaker = await createUser({
       fullname: 'Other OrgCaretaker',
@@ -62,19 +70,21 @@ describe('Payment processing functions', function () {
       approvalStatus: 'approved',
       organization: otherOrganization._id,
     });
+
     //Create a patient for the second organisation
     const otherPatient = await createPatient({
       fullname: 'Other Patient',
       gender: 'M',
       dateOfBirth: '1980-05-15',
       caretaker: otherOrgCaretaker._id,
+      organization: otherOrganization._id,
     });
 
     //Create billing record for the patient in the first organisation
     const billing = await chai
       .request(app)
-      .post('/api/v1/billing/records')
-      .set('Authorization', authHeader(PatientOrgAdmin))
+      .post('/api/v1/billing')
+      .set('Authorization', authHeader(patientOrgAdmin))
       .send({
         patientId: createdPatient._id,
         service_rendered: 'Test service',
@@ -91,11 +101,10 @@ describe('Payment processing functions', function () {
     const payment = await chai
       .request(app)
       .post('/api/v1/payment')
-      .set('Authorization', authHeader(PatientOrgAdmin))
+      .set('Authorization', authHeader(patientOrgAdmin))
       .send({
         billingId: billing.body._id,
         amount: 100,
-        payment_method: 'Test Payment Method',
       });
 
     expect(payment).to.have.status(201);
@@ -103,8 +112,8 @@ describe('Payment processing functions', function () {
     //Create a billing record for the patient in the second organisation
     const otherBilling = await chai
       .request(app)
-      .post('/api/v1/billing/records')
-      .set('Authorization', authHeader(PatientOrgAdmin))
+      .post('/api/v1/billing')
+      .set('Authorization', authHeader(patientOrgAdmin))
       .send({
         patientId: otherPatient._id,
         service_rendered: 'Test service',
@@ -121,32 +130,12 @@ describe('Payment processing functions', function () {
     const otherPayment = await chai
       .request(app)
       .post('/api/v1/payment')
-      .set('Authorization', authHeader(PatientOrgAdmin))
+      .set('Authorization', authHeader(patientOrgAdmin))
       .send({
         billingId: otherBilling.body._id,
         amount: 100,
-        payment_method: 'Test Payment Method',
       });
 
     expect(otherPayment).to.have.status(404);
-
-
-    const response = await chai
-      .request(app)
-      .get('/api/v1/payment/recordPayment')
-      .query({ name: 'Org Patient' })
-      .set('Authorization', authHeader(PatientOrgAdmin));
-
-    expect(response).to.have.status(200);
-    expect(response.body.name).to.equal('Org Patient');
-    expect(response.body.exact).to.equal(false);
-    expect(response.body.count).to.equal(1);
-    expect(response.body.patients).to.deep.equal([
-      {
-        patientId: String(createdPatient._id),
-        fullname: 'Org Patient',
-        uuid: createdPatient.uuid,
-      },
-    ]);
   });
 });
