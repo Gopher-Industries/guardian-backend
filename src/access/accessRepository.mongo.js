@@ -320,6 +320,34 @@ function createMongoRepository() {
     const roleNames = await activeRoleNames(userId);
     const resolved = resolveRoles(roleNames.length ? roleNames : [roleName], matrix);
 
+    // Resolve the user's active organisation memberships from stored records.
+    // Preserve organisation creator access while requiring approved status for staff membership.
+    const organizationConditions = [
+      { createdBy: userId }
+    ];
+
+    const isApprovedStaff =
+      user.approvalStatus === 'approved' &&
+      ['nurse', 'caretaker', 'doctor'].includes(roleName);
+
+    if (isApprovedStaff) {
+      organizationConditions.push(
+        { staff: userId },
+        { _id: user.organization }
+      );
+    }
+
+    const organizations = await Organization.find({
+      active: { $ne: false },
+      $or: organizationConditions
+    })
+      .select('_id')
+      .lean();
+
+    const organizationIds = organizations.map((organization) =>
+      String(organization._id)
+    );
+
     return {
       id: String(user._id),
       fullname: user.fullname,
@@ -328,6 +356,7 @@ function createMongoRepository() {
       roleNames: resolved.roleNames,   // effective set, union semantics
       status: user.approvalStatus || 'approved',
       organization: user.organization ? String(user.organization) : null,
+      organizationIds,
       capabilities: resolved.capabilities,
       unscoped: resolved.unscoped,
       canGrant: resolved.canGrant,
@@ -355,26 +384,79 @@ function createMongoRepository() {
   async function getRelatedPatientIds(subjectId) {
     if (!isValidId(subjectId)) return [];
 
-    const linkedOrgIds = await Organization.find({
-      $or: [{ createdBy: subjectId }, { staff: subjectId }]
-    }).distinct('_id');
+    // Resolve the user's active organisation memberships.
+    const user = await User.findById(subjectId)
+      .populate('role', 'name')
+      .select('organization approvalStatus role')
+      .lean();
+
+    if (!user) return [];
+
+    const roleName = normaliseRoleName(user.role?.name);
+
+    const organizationConditions = [
+      { createdBy: subjectId }
+    ];
+
+    const requiresApproval = ['nurse', 'caretaker'].includes(roleName);
+    const isApprovedMember =
+      !requiresApproval || user.approvalStatus === 'approved';
+
+    if (isApprovedMember && ['nurse', 'caretaker', 'doctor'].includes(roleName)) {
+      organizationConditions.push(
+        { staff: subjectId },
+        { _id: user.organization }
+      );
+    }
+
+    const organizations = await Organization.find({
+      active: { $ne: false },
+      $or: organizationConditions
+    })
+      .select('_id')
+      .lean();
+
+    const organizationIds = organizations.map((org) => org._id);
+
+    // Restrict relationship results to the user's organisation scope.
+    const organizationFilter = organizationIds.length
+      ? { organization: { $in: organizationIds } }
+      : { organization: null };
 
     const conditions = [
       { caretaker: subjectId },
       { assignedNurses: subjectId },
       { assignedDoctor: subjectId }
     ];
-    if (linkedOrgIds.length) conditions.push({ organization: { $in: linkedOrgIds } });
 
-    const patients = await Patient.find({ isDeleted: { $ne: true }, $or: conditions })
+    if (organizationIds.length) {
+      conditions.push({ organization: { $in: organizationIds } });
+    }
+
+    const patients = await Patient.find({
+      isDeleted: { $ne: true },
+      ...organizationFilter,
+      $or: conditions
+    })
       .select('_id')
       .lean();
 
     return patients.map((patient) => String(patient._id));
   }
 
-  async function getAllPatientIds() {
-    const patients = await Patient.find({ isDeleted: { $ne: true } }).select('_id').lean();
+  async function getAllPatientIds({ organizationIds = [] } = {}) {
+    // Unscoped roles can see all patients only within their organisation.
+    const organizationFilter = organizationIds.length
+      ? { organization: { $in: organizationIds } }
+      : { organization: null };
+
+    const patients = await Patient.find({
+      isDeleted: { $ne: true },
+      ...organizationFilter
+    })
+      .select('_id')
+      .lean();
+
     return patients.map((patient) => String(patient._id));
   }
 
@@ -550,8 +632,18 @@ function createMongoRepository() {
       .filter((user) => !role || user.roleNames.includes(normaliseRoleName(role)));
   }
 
-  async function listPatients({ search, limit = 100 } = {}) {
-    const query = { isDeleted: { $ne: true } };
+  async function listPatients({
+    search,
+    limit = 100,
+    organizationIds = []
+  } = {}) {
+    // Restrict patient lists to the user's organisation memberships.
+    const query = {
+      isDeleted: { $ne: true },
+      ...(organizationIds.length
+        ? { organization: { $in: organizationIds } }
+        : { organization: null })
+    };
     if (search) query.fullname = { $regex: search, $options: 'i' };
     const patients = await Patient.find(query).select('_id fullname dateOfBirth assignedDoctor').limit(limit).lean();
     return patients.map((patient) => ({

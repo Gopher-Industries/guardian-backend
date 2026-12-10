@@ -8,6 +8,12 @@ const Doctor = require('../models/Doctor');
 const Prescription = require('../models/Prescription');
 const PatientLog = require('../models/PatientLog');
 const Task = require('../models/Task');
+const Organization = require('../models/Organization');
+
+const {
+  assertSameOrg,
+  isUserInOrg,
+} = require('../services/orgService');
 
 const asInt = (v, d) => {
   const n = parseInt(v, 10);
@@ -128,11 +134,41 @@ exports.assignDoctorToPatient = async (req, res) => {
       }
       const doctorRoleId = await getRoleIdByName('doctor');
       const doctor = await User.findOne({ _id: doctorId, role: doctorRoleId })
-        .select('_id')
+        .select('_id organization')
         .lean();
+
       if (!doctor) {
         return res.status(404).json({ error: 'Doctor not found or user is not a doctor' });
       }
+
+      // Organisation-owned patients can only be assigned to doctors in that organisation.
+      if (patient.organization) {
+        const org = await Organization.findById(patient.organization)
+          .select('_id active staff')
+          .lean();
+
+        if (
+          !org ||
+          !org.active ||
+          (!assertSameOrg(org, doctor) && !isUserInOrg(doctor, org))
+        ) {
+          return res.status(400).json({
+            error: 'Doctor must belong to the patient organisation'
+          });
+        }
+      } else {
+        // Independent patients can only be assigned to independent doctors.
+        const doctorOrgMembership = await Organization.exists({
+          staff: doctor._id
+        });
+
+        if (doctor.organization || doctorOrgMembership) {
+          return res.status(400).json({
+            error: 'Independent patients can only be assigned to independent doctors'
+          });
+        }
+      }
+
       newDoctorId = doctorId;
     }
 
@@ -520,11 +556,34 @@ exports.listPatientsByDoctor = async (req, res) => {
       // Role IDs (also used to verify the target user is a doctor)
       const doctorRoleId = await getRoleIdByName('doctor');
   
-      // Ensure target exists and is a doctor
+      // Ensure target exists and is a doctor from the same organization
       const doctor = await User.findOne({ _id: doctorId, role: doctorRoleId })
-        .select('_id fullname')
+        .select('_id fullname organization')
         .lean();
       if (!doctor) return res.status(404).json({ error: 'Doctor not found' });
+
+      // Resolve the doctor's active organisation memberships.
+      const orgConditions = [{ staff: doctor._id }];
+
+      if (doctor.organization) {
+        orgConditions.push({ _id: doctor.organization });
+      }
+
+      const organisations = await Organization.find({
+        active: true,
+        $or: orgConditions,
+      })
+        .select('_id')
+        .lean();
+
+      const organisationIds = organisations.map((org) => org._id);
+
+      const patientFilter = {
+        assignedDoctor: doctorId,
+        organization: organisationIds.length
+          ? { $in: organisationIds }
+          : null,
+      };
   
       // Since route-level verifyRole(['admin','caretaker','doctor']) already ran,
       // we only need to enforce the "doctor can only view self" rule here.
@@ -560,7 +619,7 @@ exports.listPatientsByDoctor = async (req, res) => {
   
       // Query patients assigned to this doctor
       const [items, total] = await Promise.all([
-        Patient.find({ assignedDoctor: doctorId })
+        Patient.find(patientFilter)
           .select('_id fullname dateOfBirth gender caretaker assignedNurses assignedDoctor created_at updated_at')
           .sort({ fullname: 1 })
           .skip(skip)
@@ -568,7 +627,7 @@ exports.listPatientsByDoctor = async (req, res) => {
           .populate('caretaker', 'fullname email')
           .populate('assignedNurses', 'fullname email')
           .lean(),
-        Patient.countDocuments({ assignedDoctor: doctorId })
+        Patient.countDocuments(patientFilter)
       ]);
   
       return res.status(200).json({

@@ -31,7 +31,7 @@ const CAPS = {
 
 function subject(overrides = {}) {
   return Object.assign(
-    { id: 'user-analyst', roleName: 'analyst', status: 'approved', capabilities: CAPS.analyst },
+    { id: 'user-analyst', roleName: 'analyst', status: 'approved', capabilities: CAPS.analyst, organizationIds: ['org-1'] },
     overrides
   );
 }
@@ -94,7 +94,7 @@ describe('access policy — capability layer (role matrix)', () => {
 
   it('honours wildcard capabilities', () => {
     const decision = evaluate({
-      subject: subject({ id: 'user-admin', roleName: 'admin', capabilities: CAPS.admin }),
+      subject: subject({ id: 'user-admin', roleName: 'admin', capabilities: CAPS.admin, organizationIds: ['org-1'] }),
       patient: patient(),
       permission: 'patient.prescription:write'
     });
@@ -329,7 +329,7 @@ describe('access policy — list scoping', () => {
     const ids = policy.filterAuthorisedPatientIds({
       now: NOW,
       options: STRICT,
-      subject: subject({ id: 'user-admin', roleName: 'admin', capabilities: CAPS.admin }),
+      subject: subject({ id: 'user-admin', roleName: 'admin', capabilities: CAPS.admin, organizationIds: ['org-1'] }),
       permission: 'patient:read',
       grants: [],
       allPatientIds: ['patient-1', 'patient-2', 'patient-9']

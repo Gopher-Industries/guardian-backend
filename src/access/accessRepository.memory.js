@@ -46,6 +46,7 @@ function createMemoryRepository(seed = {}) {
       email: user.email || `${id}@guardian.test`,
       roleName: String(user.roleName || '').toLowerCase(),
       status: user.status || 'approved',
+      approvalStatus: user.approvalStatus || 'approved',
       organization: user.organization || null
     };
     store.users.set(id, record);
@@ -252,6 +253,13 @@ function createMemoryRepository(seed = {}) {
 
     return {
       ...user,
+      // retain existing doctor behaviour while requiring explicit approval for nurses and caretakers
+      organizationIds:
+        user.organization &&
+        (!['nurse', 'caretaker'].includes(user.roleName) ||
+          user.approvalStatus === 'approved')
+          ? [user.organization]
+          : [],
       roleName: user.roleName,          // primary, for display and legacy callers
       roleNames: resolved.roleNames,    // effective set, union semantics
       capabilities: resolved.capabilities,
@@ -265,20 +273,47 @@ function createMemoryRepository(seed = {}) {
     return store.patients.get(String(patientId)) || null;
   }
 
+  // keep approved members within their organisation and 
+  // limit pending/unlinked users to independent patients
   async function getRelatedPatientIds(subjectId) {
     const id = String(subjectId);
+    const user = store.users.get(id);
+
+    if (!user) return [];
+
+    const isApprovedMember =
+      !['nurse', 'caretaker'].includes(user.roleName) ||
+      user.approvalStatus === 'approved';
+
+    const organisationId =
+      user.organization && isApprovedMember
+        ? user.organization
+        : null;
+
     return [...store.patients.values()]
-      .filter(
-        (patient) =>
+      .filter((patient) => {
+        const isRelated =
           patient.caretaker === id ||
           patient.assignedDoctor === id ||
-          (patient.assignedNurses || []).includes(id)
-      )
+          (patient.assignedNurses || []).includes(id);
+
+        const isInScope = organisationId
+          ? patient.organization === organisationId
+          : !patient.organization;
+
+        return isRelated && isInScope;
+      })
       .map((patient) => patient.id);
   }
 
-  async function getAllPatientIds() {
-    return [...store.patients.keys()];
+  async function getAllPatientIds({ organizationIds = [] } = {}) {
+    return [...store.patients.values()]
+      .filter((patient) =>
+        organizationIds.length
+          ? organizationIds.includes(patient.organization)
+          : !patient.organization
+      )
+      .map((patient) => patient.id);
   }
 
   async function getGrants({ subjectId, patientId }) {

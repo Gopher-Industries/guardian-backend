@@ -103,6 +103,7 @@ function createAccessControlService({ repository, options } = {}) {
             roleName: subject.roleName,
             roleNames: subject.roleNames || [subject.roleName],
             status: subject.status,
+            organizationIds: subject.organizationIds || [],
             capabilities: subject.capabilities
           }
         : null,
@@ -145,26 +146,37 @@ function createAccessControlService({ repository, options } = {}) {
     const subject = await repository.getSubject(userId);
     if (!subject) return [];
 
-    const [grants, relatedPatientIds, allPatientIds] = await Promise.all([
+    const organizationIds = subject.organizationIds || [];
+
+    const [grants, relatedPatientIds, scopedPatientIds] = await Promise.all([
       repository.getGrants({ subjectId: subject.id }),
-      opts.allowRelationshipAccess ? repository.getRelatedPatientIds(subject.id) : Promise.resolve([]),
-      subject.unscoped ? repository.getAllPatientIds() : Promise.resolve([])
+      opts.allowRelationshipAccess
+        ? repository.getRelatedPatientIds(subject.id)
+        : Promise.resolve([]),
+      repository.getAllPatientIds({ organizationIds })
     ]);
 
-    return policy.filterAuthorisedPatientIds({
+    const authorisedIds = policy.filterAuthorisedPatientIds({
       subject: {
         id: subject.id,
         roleName: subject.roleName,
         roleNames: subject.roleNames || [subject.roleName],
         status: subject.status,
+        organizationIds,
         capabilities: subject.capabilities
       },
       permission,
       grants,
       relatedPatientIds,
-      allPatientIds,
+      allPatientIds: subject.unscoped ? scopedPatientIds : [],
       options: opts
     });
+
+    // Enforce organisation scope on every bulk authorisation result,
+    // including IDs obtained through grants and care relationships.
+    const scopedIdSet = new Set(scopedPatientIds.map(String));
+
+    return authorisedIds.filter((id) => scopedIdSet.has(String(id)));
   }
 
   /* ------------------------------------------------------------------ *
@@ -833,7 +845,19 @@ function createAccessControlService({ repository, options } = {}) {
     listGrants: (...args) => repository.listGrants(...args),
     listAudit: (...args) => repository.listAudit(...args),
     listUsers: (...args) => repository.listUsers(...args),
-    listPatients: (...args) => repository.listPatients(...args),
+    // Resolve organisation scope before listing patients.
+    listPatients: async ({ userId, ...options } = {}) => {
+      const subject = await repository.getSubject(userId);
+
+      if (!subject) {
+        return [];
+      }
+
+      return repository.listPatients({
+        ...options,
+        organizationIds: subject.organizationIds || []
+      });
+    },
     getRoleMatrix: () => repository.getRoleMatrix(),
     upsertRoleMatrix: (...args) => repository.upsertRoleMatrix(...args)
   };

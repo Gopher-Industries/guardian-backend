@@ -38,6 +38,7 @@ const REASONS = {
   DENY_SUBJECT_INACTIVE: 'DENY_SUBJECT_INACTIVE',
   DENY_ROLE_LACKS_CAPABILITY: 'DENY_ROLE_LACKS_CAPABILITY',
   DENY_PATIENT_UNKNOWN: 'DENY_PATIENT_UNKNOWN',
+  DENY_ORGANIZATION_MISMATCH: 'DENY_ORGANIZATION_MISMATCH',
   DENY_NO_GRANT: 'DENY_NO_GRANT',
   DENY_GRANT_REVOKED: 'DENY_GRANT_REVOKED',
   DENY_GRANT_SUSPENDED: 'DENY_GRANT_SUSPENDED',
@@ -203,16 +204,41 @@ function evaluate(input) {
     });
   }
 
-  /* -------- 2. unscoped roles -------- */
-  /* Union semantics: holding ONE unscoped role is enough. */
+  /* -------- 2. patient and organisation scope -------- */
+  const patient = input.patient;
+
+  if (!patient || !patient.id) {
+    return decision(false, REASONS.DENY_PATIENT_UNKNOWN, {
+      status: options.maskUnknownPatient ? 403 : 404,
+      message: options.maskUnknownPatient
+        ? 'You are not authorised to access this patient record'
+        : 'Patient not found'
+    });
+  }
+
+  const subjectOrganizations = (subject.organizationIds || [])
+    .map(idOf)
+    .filter(Boolean);
+
+  const patientOrganization = idOf(patient.organization);
+
+  // Organisation membership is mandatory, including for unscoped roles.
+  // A patient without an organisation is visible only to independent users.
+  const organizationMatches = patientOrganization
+    ? subjectOrganizations.includes(patientOrganization)
+    : subjectOrganizations.length === 0;
+
+  if (!organizationMatches) {
+    return decision(false, REASONS.DENY_ORGANIZATION_MISMATCH);
+  }
+
+  /* -------- 3. unscoped roles -------- */
+  /* Union semantics: holding ONE unscoped role is enough within the organisation. */
   const heldRoles = rolesOf(subject);
   const unscoped = (options.unscopedRoles || []).map((role) => String(role).toLowerCase());
   if (heldRoles.some((role) => unscoped.includes(role))) {
     return decision(true, REASONS.ALLOW_ROLE_UNSCOPED);
   }
-
-  /* Everything past here is patient-scoped. */
-  const patient = input.patient;
   if (!patient || !patient.id) {
     return decision(false, REASONS.DENY_PATIENT_UNKNOWN, {
       status: options.maskUnknownPatient ? 403 : 404,
