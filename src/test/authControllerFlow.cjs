@@ -176,6 +176,9 @@ describe('auth controller flow', function () {
     res = makeRes();
     await userController.requestPasswordReset({ body: { email: user.email } }, res);
     expect(res.statusCode).to.equal(200);
+    expect(res.body).to.deep.equal({
+      message: 'If an account matches that email address, we have sent a password reset link',
+    });
 
     const token = jwt.sign({ _id: user._id }, process.env.JWT_SECRET, { expiresIn: '15m' });
 
