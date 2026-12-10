@@ -1,6 +1,6 @@
 const Patient = require('../models/Patient');
 const User = require('../models/User');
-const Organization = require('../models/Organization'); // Used to resolve the authenticated user's authorised organization memberships.
+const { getUserOrganizationIds } = require('../services/orgMembershipService');
 const EntryReport = require('../models/EntryReport');
 const notifyRules = require('../services/notifyRules');
 const Role = require('../models/Role');
@@ -44,48 +44,6 @@ function buildNameRegex(value, { exact = false } = {}) {
     $regex: exact ? `^${normalized}$` : normalized,
     $options: 'i'
   };
-}
-
-// Resolve the authenticated user's active organization memberships.
-// Membership is checked against stored User and Organization records,
-// rather than trusting organization details supplied by the client or JWT.
-async function getUserOrganizationIds(userId) {
-  const user = await User.findById(userId)
-    .populate('role', 'name')
-    .select('organization approvalStatus role')
-    .lean();
-
-  if (!user) {
-    return [];
-  }
-
-  const roleName = user.role?.name?.toLowerCase();
-
-  const organizationConditions = [
-    { createdBy: userId }
-  ];
-
-  const requiresApproval = ['nurse', 'caretaker'].includes(roleName);
-  const isApprovedMember =
-    !requiresApproval || user.approvalStatus === 'approved';
-
-  if (isApprovedMember && ['nurse', 'caretaker', 'doctor'].includes(roleName)) {
-    organizationConditions.push(
-      { staff: userId },
-      { _id: user.organization }
-    );
-  }
-
-  const organizations = await Organization.find({
-    active: { $ne: false },
-    $or: organizationConditions
-  })
-    .select('_id')
-    .lean();
-
-  return organizations.map((organization) =>
-    organization._id.toString()
-  );
 }
 
 async function buildVisiblePatientFilter(userId, options = {}) {
