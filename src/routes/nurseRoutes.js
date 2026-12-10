@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const nurseController = require('../controllers/nurseController');
 const verifyToken = require('../middleware/verifyToken');
+const requireOrgMember = require('../middleware/requireOrgMember');
 const verifyRole = require('../middleware/verifyRole');
 
 /**
@@ -116,7 +117,7 @@ router.get('/profile', verifyToken, nurseController.getProfile);
  *               $ref: '#/components/schemas/ErrorResponse'
  */
 // list all nurses (any authenticated user)
-router.get('/all', verifyToken, nurseController.getAllNurses);
+router.get('/all', verifyToken, requireOrgMember, nurseController.getAllNurses);
 
 /**
  * @openapi

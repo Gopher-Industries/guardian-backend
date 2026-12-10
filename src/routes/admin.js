@@ -3,6 +3,7 @@ const router = express.Router();
 const Role = require('../models/Role');
 const User = require('../models/User');
 const verifyToken = require('../middleware/verifyToken');
+const requireOrgMember = require('../middleware/requireOrgMember');
 const verifyRole = require('../middleware/verifyRole');
 const upload = require('../middleware/multer');
 const adminController = require('../controllers/adminController');
@@ -22,7 +23,7 @@ router.post('/admin/approve-nurse/:nurseId', verifyToken, verifyRole(['admin']),
 });
 
 // Route to get all nurses (admin-only)
-router.get('/nurses', verifyToken, verifyRole(['admin']), async (req, res) => {
+router.get('/nurses', verifyToken, verifyRole(['admin']), requireOrgMember, async (req, res) => {
   try {
     // Get Role _id for "nurse"
     const nurseRole = await Role.findOne({ name: 'nurse' }).lean();
@@ -31,7 +32,7 @@ router.get('/nurses', verifyToken, verifyRole(['admin']), async (req, res) => {
     }
 
     // Find all users whose role matches the nurse Role _id
-    const nurses = await User.find({ role: nurseRole._id })
+    const nurses = await User.find({ role: nurseRole._id, _id: { $in: req.scope.staffIds } })
       .select('fullname email role created_at updated_at')
       .lean();
 
@@ -42,7 +43,7 @@ router.get('/nurses', verifyToken, verifyRole(['admin']), async (req, res) => {
 });
 
   // Route to get all caretakers (admin-only)
-  router.get('/caretakers', verifyToken, verifyRole(['admin']), async (req, res) => {
+  router.get('/caretakers', verifyToken, verifyRole(['admin']), requireOrgMember, async (req, res) => {
     try {
       // Get Role _id for "caretaker"
       const caretakerRole = await Role.findOne({ name: 'caretaker' }).lean();
@@ -51,7 +52,7 @@ router.get('/nurses', verifyToken, verifyRole(['admin']), async (req, res) => {
       }
   
       // Find all users whose role matches the caretaker Role _id
-      const caretakers = await User.find({ role: caretakerRole._id })
+      const caretakers = await User.find({ role: caretakerRole._id, _id: { $in: req.scope.staffIds } })
         .select('fullname email role created_at updated_at')
         .lean();
   

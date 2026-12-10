@@ -62,8 +62,9 @@ describe('doctor controller flow', function () {
   it('covers doctor listing search and pagination branches', async () => {
     const roles = await seedRoles();
     const admin = await createUser({ fullname: 'Doctor List Admin', email: 'doctor-list-admin@example.com', role: roles.admin });
-    await createUser({ fullname: 'Alpha Doctor', email: 'alpha-doctor@example.com', role: roles.doctor });
-    await createUser({ fullname: 'Beta Doctor', email: 'beta-doctor@example.com', role: roles.doctor });
+    const alpha = await createUser({ fullname: 'Alpha Doctor', email: 'alpha-doctor@example.com', role: roles.doctor });
+    const beta = await createUser({ fullname: 'Beta Doctor', email: 'beta-doctor@example.com', role: roles.doctor });
+    await createOrganization({ name: 'Doctor List Org', admin, members: [alpha, beta] });
 
     const app = freshApp();
     const searched = await chai

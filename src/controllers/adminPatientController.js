@@ -22,6 +22,7 @@ const {
   assertSameOrg,
   findAdminOrg,
   linkCaretakerToOrgIfFreelance,
+  addLinkedCaretakerToOrg,
   isUserInOrg,
   toId, // Safely extracts an ObjectId-compatible value
 } = require('../services/orgService');
@@ -84,6 +85,7 @@ exports.createPatient = async (req, res) => {
       allergies, conditions, notes
     } = req.body || {};
     const postCommitOrgLinks = new Set();
+    let newlyLinkedCaretakerId = null;
 
     if (!fullname || !gender || !dateOfBirth || !caretakerId) {
       return res.status(400).json({
@@ -108,6 +110,7 @@ exports.createPatient = async (req, res) => {
       orgId = caretaker.organization;
     } else {
       postCommitOrgLinks.add(String(caretaker._id));
+      newlyLinkedCaretakerId = caretaker._id;
     }
 
     let nurse = null;
@@ -169,6 +172,11 @@ exports.createPatient = async (req, res) => {
     if (doctor) postCommitOps.push(addAssignedPatient(doctor._id, patient._id));
     await Promise.all(postCommitOps);
 
+    // A freelance caretaker linked by this admin joins the organisation's staff.
+    if (newlyLinkedCaretakerId) {
+      await addLinkedCaretakerToOrg(adminOrg._id, newlyLinkedCaretakerId, req.user._id);
+    }
+
     return res.status(201).json({
       message: 'Patient created',
       patient: { ...patient.toObject(), age: calculateAge(patient.dateOfBirth) }
@@ -198,6 +206,7 @@ exports.reassign = async (req, res) => {
     const reverseLinksToAdd = new Set();
     const reverseLinksToRemove = new Set();
     const postCommitOrgLinks = new Set();
+    let newlyLinkedCaretakerId = null;
 
     if (!nurseId && !caretakerId && !doctorId) {
       return res.status(400).json({
@@ -273,7 +282,10 @@ exports.reassign = async (req, res) => {
             message: 'Caretaker belongs to another organization'
           });
         }
-        if (linkResult.needsOrgLink) postCommitOrgLinks.add(String(caretaker._id));
+        if (linkResult.needsOrgLink) {
+          postCommitOrgLinks.add(String(caretaker._id));
+          newlyLinkedCaretakerId = caretaker._id;
+        }
         if (patient.caretaker) reverseLinksToRemove.add(String(patient.caretaker));
         reverseLinksToAdd.add(String(caretaker._id));
 
@@ -308,6 +320,11 @@ exports.reassign = async (req, res) => {
       postCommitOps.push(addAssignedPatient(userId, patient._id));
     }
     await Promise.all(postCommitOps);
+
+    // A freelance caretaker linked by this admin joins the organisation's staff.
+    if (newlyLinkedCaretakerId) {
+      await addLinkedCaretakerToOrg(org._id, newlyLinkedCaretakerId, req.user._id);
+    }
 
     const age = calculateAge(updated?.dateOfBirth);
 
