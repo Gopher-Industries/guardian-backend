@@ -82,11 +82,7 @@ exports.recordPayment = async (req, res) => {
         amount: payment.amount,
         recorded_at: payment.recorded_at,
         recorded_by: payment.recorded_by,
-<<<<<<< Updated upstream
-        // organisation: AdminOrg.organisation
-=======
         organisation: AdminOrg._id
->>>>>>> Stashed changes
       },
       billing: {
         _id: billing._id,
