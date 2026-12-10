@@ -1,9 +1,11 @@
 const path = require('path');
+const { randomUUID } = require('crypto');
 const Alert = require('../models/Alert');
 const Task = require('../models/Task');
 const User = require('../models/User');
 const DailyOperationalReport = require('../models/DailyOperationalReport');
 const { saveDailyReportPdf } = require('../utils/dailyReportPdf');
+const { getTaskOrganizationScope, isObjectId } = require('../utils/taskAccess');
 
 function startOfLocalDay(value) {
   if (value !== undefined && (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))) return null;
@@ -106,13 +108,19 @@ exports.generatePdf = async (req, res) => {
     const nextDay = new Date(reportDate);
     nextDay.setDate(nextDay.getDate() + 1);
 
+    const scope = await getTaskOrganizationScope(req);
+    if (!scope.ok) return res.status(scope.status).json({ error: scope.message });
+    const organizationScopeKey = scope.organizationIds.map(String).sort().join(',');
+
     const [signedOffBy, dueTasks, urgentTasks, riskGroups, previousReport] = await Promise.all([
       User.findById(req.user._id).select('fullname email').lean(),
-      Task.find({ dueDate: { $gte: reportDate, $lt: nextDay } })
+      Task.find({ $and: [scope.filter, { dueDate: { $gte: reportDate, $lt: nextDay } }] })
+        .populate('assignee', 'fullname email')
         .populate('caretaker', 'fullname email')
         .populate('nurse_id', 'fullname email')
         .lean(),
-      Task.find({ priority: 'high', status: { $in: ['pending', 'in progress'] } })
+      Task.find({ $and: [scope.filter, { priority: 'high', status: { $in: ['pending', 'in progress'] } }] })
+        .populate('assignee', 'fullname email')
         .populate('patient', 'fullname')
         .populate('caretaker', 'fullname email')
         .populate('nurse_id', 'fullname email')
@@ -123,7 +131,7 @@ exports.generatePdf = async (req, res) => {
         { $group: { _id: '$alert_type', count: { $sum: 1 } } },
         { $sort: { _id: 1 } }
       ]),
-      DailyOperationalReport.findOne({ reportDate: { $lt: reportDate } })
+      DailyOperationalReport.findOne({ organizationScopeKey, reportDate: { $lt: reportDate } })
         .sort({ reportDate: -1, createdAt: -1 })
         .lean()
     ]);
@@ -132,7 +140,7 @@ exports.generatePdf = async (req, res) => {
 
     const staffMetrics = new Map();
     for (const task of dueTasks) {
-      const assignee = task.nurse_id || task.caretaker;
+      const assignee = task.assignee || task.nurse_id || task.caretaker;
       const key = assignee?._id ? String(assignee._id) : 'unassigned';
       const existing = staffMetrics.get(key) || { staffId: key === 'unassigned' ? null : key, staffName: staffName(assignee), total: 0, completed: 0, pending: 0 };
       existing.total += 1;
@@ -152,7 +160,7 @@ exports.generatePdf = async (req, res) => {
       taskId: String(task._id),
       description: task.description,
       patientName: task.patient?.fullname || 'Unknown patient',
-      assignedTo: staffName(task.nurse_id || task.caretaker),
+      assignedTo: staffName(task.assignee || task.nurse_id || task.caretaker),
       dueDate: task.dueDate ? new Date(task.dueDate).toLocaleDateString('en-AU') : 'No due date',
       status: task.status
     }));
@@ -187,7 +195,7 @@ exports.generatePdf = async (req, res) => {
     // never from values supplied by the caller.
     const signedOffAt = new Date();
     const signoffName = signedOffBy.fullname || signedOffBy.email;
-    const fileName = `daily-report-${reportFileDate(reportDate)}-${Date.now()}.pdf`;
+    const fileName = `daily-report-${reportFileDate(reportDate)}-${Date.now()}-${randomUUID()}.pdf`;
     const sections = buildPdfSections({
       reportDate, signedOffAt, signoffName, signoffUserId: String(req.user._id),
       generalNotes: generalNotes.trim(), analytics: analytics.trim(), metrics, comparison
@@ -196,6 +204,7 @@ exports.generatePdf = async (req, res) => {
     const filePath = path.posix.join('/uploads/daily-reports', fileName);
 
     const report = await DailyOperationalReport.create({
+      organizationScopeKey,
       reportDate,
       generatedBy: req.user._id,
       signoffName,
@@ -222,5 +231,34 @@ exports.generatePdf = async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ error: 'Unable to generate daily operational report.', details: error.message });
+  }
+};
+
+// The original filePath remains valid, but downloading requires a current
+// admin membership in every organisation represented by the stored report.
+exports.downloadPdf = async (req, res) => {
+  try {
+    const { fileName } = req.params;
+    if (typeof fileName !== 'string' ||
+        !/^daily-report-\d{4}-\d{2}-\d{2}-\d+(?:-[0-9a-f-]{36})?\.pdf$/.test(fileName)) {
+      return res.sendStatus(404);
+    }
+    const scope = await getTaskOrganizationScope(req);
+    if (!scope.ok) return res.status(scope.status).json({ error: scope.message });
+    const report = await DailyOperationalReport.findOne({ fileName })
+      .select('organizationScopeKey')
+      .lean();
+    if (!report || typeof report.organizationScopeKey !== 'string') return res.sendStatus(404);
+    const allowed = new Set(scope.organizationIds.map(String));
+    const reportOrgIds = report.organizationScopeKey.split(',');
+    if (!reportOrgIds.every(id => isObjectId(id) && allowed.has(id))) return res.sendStatus(404);
+
+    res.set('Cache-Control', 'private, no-store');
+    return res.sendFile(fileName, {
+      root: path.resolve(__dirname, '../../uploads/daily-reports'),
+      dotfiles: 'deny'
+    });
+  } catch (error) {
+    return res.status(500).json({ error: 'Unable to download daily operational report.' });
   }
 };

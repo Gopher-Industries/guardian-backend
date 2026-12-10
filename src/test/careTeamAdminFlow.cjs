@@ -7,7 +7,7 @@ const mongoose = require('mongoose');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { seedRoles, createUser, createPatient, authHeader } = require('./helpers/fixtures.cjs');
+const { seedRoles, createUser, createOrganization, createPatient, authHeader } = require('./helpers/fixtures.cjs');
 const Task = require('../models/Task');
 const DailyReport = require('../models/DailyReport');
 
@@ -25,9 +25,12 @@ describe('care team and admin controller flow', function () {
   it('covers admin inline nurse/caretaker routes and patient overview branch', async () => {
     const roles = await seedRoles();
     const admin = await createUser({ fullname: 'Inline Admin', email: 'inline-admin@example.com', role: roles.admin });
-    const nurse = await createUser({ fullname: 'Inline Nurse', email: 'inline-nurse@example.com', role: roles.nurse });
-    const caretaker = await createUser({ fullname: 'Inline Caretaker', email: 'inline-caretaker@example.com', role: roles.caretaker });
-    const patient = await createPatient({ fullname: 'Overview Patient', caretaker, assignedNurses: [nurse] });
+    const organization = await createOrganization({ name: 'Inline Admin Test Organisation', admin });
+    admin.organization = organization._id;
+    await admin.save();
+    const nurse = await createUser({ fullname: 'Inline Nurse', email: 'inline-nurse@example.com', role: roles.nurse, organization: organization._id });
+    const caretaker = await createUser({ fullname: 'Inline Caretaker', email: 'inline-caretaker@example.com', role: roles.caretaker, organization: organization._id });
+    const patient = await createPatient({ fullname: 'Overview Patient', caretaker, assignedNurses: [nurse], organization });
     await Task.create({ description: 'Overview Task', dueDate: new Date('2026-06-01'), priority: 'high', status: 'completed', patient: patient._id, caretaker: caretaker._id, nurse_id: nurse._id });
 
     const approve = await chai
@@ -66,8 +69,10 @@ describe('care team and admin controller flow', function () {
 
   it('covers caretaker profile, profile update and task filter branches', async () => {
     const roles = await seedRoles();
-    const caretaker = await createUser({ fullname: 'Profile Caretaker', email: 'profile-caretaker@example.com', role: roles.caretaker });
-    const patient = await createPatient({ fullname: 'Caretaker Task Patient', caretaker });
+    const admin = await createUser({ fullname: 'Caretaker Test Admin', email: 'caretaker-test-admin@example.com', role: roles.admin });
+    const organization = await createOrganization({ name: 'Caretaker Task Test Organisation', admin });
+    const caretaker = await createUser({ fullname: 'Profile Caretaker', email: 'profile-caretaker@example.com', role: roles.caretaker, organization: organization._id });
+    const patient = await createPatient({ fullname: 'Caretaker Task Patient', caretaker, organization });
     await Task.create({ description: 'Urgent Task', dueDate: new Date('2026-06-01'), priority: 'high', status: 'pending', patient: patient._id, caretaker: caretaker._id });
 
     const missingProfileQuery = await chai

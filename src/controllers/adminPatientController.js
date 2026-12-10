@@ -6,6 +6,7 @@ const User = require('../models/User');
 const { parseStringArray } = require('../utils/arrayUtils');
 const HealthRecord = require('../models/HealthRecord');
 const Task = require('../models/Task');
+const { getTaskOrganizationScope, isObjectId, sameId } = require('../utils/taskAccess');
 const CarePlan = require('../models/CarePlan');
 const PatientLog = require('../models/PatientLog');
 const EntryReport = require('../models/EntryReport');
@@ -552,6 +553,14 @@ exports.patientOverview = async (req, res) => {
   try {
     const { id } = req.params;
     const { orgId } = req.query;
+
+    if (!isObjectId(id)) {
+      return res.status(400).json({ message: 'Invalid patientId format' });
+    }
+    const scope = await getTaskOrganizationScope(req);
+    if (!scope.ok) {
+      return res.status(scope.status).json({ message: scope.message });
+    }
     const org = await findAdminOrg(req.user._id, orgId);
     if (!org) return res.status(404).json({ message: 'Organization not found for admin' });
 
@@ -565,10 +574,16 @@ exports.patientOverview = async (req, res) => {
       return res.status(403).json({ message: 'Patient not under this organization' });
     }
 
+    if (!scope.patientIds.some(patientId => sameId(patientId, id.toLowerCase()))) {
+      return res.status(404).json({ message: 'Patient not found' });
+    }
+
+    const taskQuery = { $and: [scope.filter, { patient: id }] };
     const [healthRecords, carePlan, tasks, logs] = await Promise.all([
       HealthRecord.find({ patient: id }).sort({ created_at: -1 }).lean(),
-      CarePlan.findOne({ patient: id, status: 'active' }).sort({ created_at: -1 }).populate('tasks').lean(),
-      Task.find({ patient: id }).lean(),
+      CarePlan.findOne({ patient: id, status: 'active' })
+        .sort({ created_at: -1 }).populate({ path: 'tasks', match: taskQuery }).lean(),
+      Task.find(taskQuery).lean(),
       PatientLog.find({ patient: id })
         .populate('author', 'fullname email role')
         .sort({ recordedAt: -1, createdAt: -1 })

@@ -29,6 +29,8 @@ describe('Daily operational PDF report', function () {
   let Alert;
   let DailyOperationalReport;
   let admin;
+  let organization;
+  let otherAdmin;
   let generatedFile;
 
   before(async function () {
@@ -45,6 +47,7 @@ describe('Daily operational PDF report', function () {
     await require('../config/db').dbReady;
 
     const Role = require('../models/Role');
+    const Organization = require('../models/Organization');
     User = require('../models/User');
     Patient = require('../models/Patient');
     Task = require('../models/Task');
@@ -61,18 +64,55 @@ describe('Daily operational PDF report', function () {
       fullname: 'Daily Report Admin', email: 'daily-report-admin@example.com',
       password_hash: 'Password123!', role: adminRole._id
     });
+    organization = await Organization.create({
+      name: 'Daily Report Organization', active: true, createdBy: admin._id
+    });
+    admin.organization = organization._id;
+    await admin.save();
+
     const caretaker = await User.create({
       fullname: 'Daily Report Caretaker', email: 'daily-report-caretaker@example.com',
-      password_hash: 'Password123!', role: caretakerRole._id
+      password_hash: 'Password123!', role: caretakerRole._id, organization: organization._id
     });
+
+    otherAdmin = await User.create({
+      fullname: 'Other Report Admin', email: 'other-report-admin@example.com',
+      password_hash: 'Password123!', role: adminRole._id
+    });
+    const otherOrg = await Organization.create({
+      name: 'Other Report Organization', active: true, createdBy: otherAdmin._id
+    });
+    otherAdmin.organization = otherOrg._id;
+    await otherAdmin.save();
     const patient = await Patient.create({
-      fullname: 'Daily Report Patient', gender: 'F', dateOfBirth: new Date('1950-01-01'), caretaker: caretaker._id
+      fullname: 'Daily Report Patient', gender: 'F', dateOfBirth: new Date('1950-01-01'),
+      caretaker: caretaker._id, organization: organization._id
     });
     await Task.create([
       { description: 'Completed daily check', dueDate: new Date('2026-09-18T09:00:00'), priority: 'medium', status: 'completed', patient: patient._id, caretaker: caretaker._id },
       { description: 'Urgent medication review', dueDate: new Date('2026-09-18T11:00:00'), priority: 'high', status: 'pending', patient: patient._id, caretaker: caretaker._id }
     ]);
     await Alert.create({ user_id: caretaker._id, alert_type: 'fall-risk', message: 'Patient needs a mobility check', created_at: new Date('2026-09-18T10:00:00') });
+
+    // Neither an unrelated organisation's report nor an unscoped legacy report
+    // should influence the current organisation's historical task comparisons.
+    const previous = {
+      reportDate: new Date('2026-09-17T00:00:00'),
+      generatedBy: otherAdmin._id, signoffName: 'Other Report Admin',
+      signedOffAt: new Date('2026-09-17T12:00:00'),
+      generalNotes: 'Previous report fixture', analytics: 'Previous metrics',
+      metrics: { totalTasks: 99, completedTasks: 88 }, comparison: { previousReportDate: null }
+    };
+    await DailyOperationalReport.create([
+      {
+        ...previous, organizationScopeKey: String(otherOrg._id),
+        fileName: 'other-previous-report.pdf', filePath: '/uploads/daily-reports/other-previous-report.pdf'
+      },
+      {
+        ...previous, fileName: 'legacy-previous-report.pdf',
+        filePath: '/uploads/daily-reports/legacy-previous-report.pdf'
+      }
+    ]);
   });
 
   after(async function () {
@@ -109,6 +149,22 @@ describe('Daily operational PDF report', function () {
     generatedFile = path.join(process.cwd(), response.body.report.filePath.replace(/^\//, '').replace(/\//g, path.sep));
     const pdf = await fs.readFile(generatedFile);
     expect(pdf.subarray(0, 8).toString()).to.equal('%PDF-1.4');
-    expect(await DailyOperationalReport.countDocuments()).to.equal(1);
+    expect(await DailyOperationalReport.countDocuments({ organizationScopeKey: String(organization._id) })).to.equal(1);
+    expect(response.body.report.comparison.previousReportDate).to.equal(null);
+    expect(response.body.report.comparison.coreMetrics.totalTasks.previous).to.equal(0);
+
+    // Exercise the actual server's authenticated download route, not just a
+    // test-only mounted controller. Verify that static-file access cannot
+    // bypass authentication via an encoded directory name.
+    const url = response.body.report.filePath;
+    const ownDownload = await chai.request(app).get(url).set('Authorization', `Bearer ${token}`);
+    expect(ownDownload).to.have.status(200);
+    const anonymous = await chai.request(app).get(url);
+    expect(anonymous).to.have.status(401);
+    const otherToken = jwt.sign({ _id: otherAdmin._id, email: otherAdmin.email }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const otherDownload = await chai.request(app).get(url).set('Authorization', `Bearer ${otherToken}`);
+    expect(otherDownload).to.have.status(404);
+    const encodedDownload = await chai.request(app).get(url.replace('/daily-reports/', '/%64aily-reports/'));
+    expect(encodedDownload.status).to.be.oneOf([401, 404]);
   });
 });
