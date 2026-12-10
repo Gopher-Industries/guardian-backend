@@ -1,8 +1,8 @@
 const mongoose = require('mongoose');
 const Billing = require('../models/billing');
 const Payment = require('../models/payment');
-const Admin = require('../models/Admin');
 const Patient = require('../models/Patient');
+const findAdminOrg = require('../services/orgService.js').findAdminOrg;
 
 exports.recordPayment = async (req, res) => {
   try {
@@ -16,13 +16,19 @@ exports.recordPayment = async (req, res) => {
     if (!mongoose.isObjectIdOrHexString(userId)) {return res.status(401).json({message: 'Invalid authenticated user ID'});}
     if (!mongoose.isObjectIdOrHexString(billingId)) {return res.status(400).json({message: 'Invalid billing ID'});}
 
+    //define variable for billing before auth
+    const billing = await Billing.findById(billingId);
+    if (!billing) {return res.status(404).json({message: 'Billing record not found'});}
 
-    //ToDo: make sure that admin model stores organisation, then test below code for functionality. If it works, uncomment the code below and remove the temporary local testing restriction above.
-    //const AdminOrg = await Admin.findOne({ user: userId }).select('organisation').lean();
-    //const PatientOrg = await Patient.findOne({ _id: req.body.patientId }).select('organisation').lean();
-    //if (!AdminOrg || !PatientOrg || AdminOrg.organisation.toString() !== PatientOrg.organisation.toString()) {
-    //  return res.status(403).json({ message: 'User is not authorised with organisation to record payment for this patient' });
-    //}
+    //get patient of billing
+    const patient = await Patient.findById(billing.patient).lean();
+    if (!patient) {return res.status(404).json({message: 'Patient record not found'});}
+    //get org of patient
+    const patientOrganization = patient.organization;
+    if (!patientOrganization) {return res.status(400).json({message: 'Patient does not have an associated organisation'});}
+    //get admin org and check if signed in admin can manage that organisation
+    const AdminOrg = await findAdminOrg(req.user._id, patientOrganization);//findAdminOrg will throw error if not authorised, throws 404 to obfuscate whether the org exists or not
+
 
 
     if (
@@ -33,8 +39,6 @@ exports.recordPayment = async (req, res) => {
       Math.abs(amount - Math.round(amount * 100) / 100) >= 1e-9
     ) {return res.status(400).json({message: 'Payment amount must be a positive number with at most two decimal places'});}
 
-    const billing = await Billing.findById(billingId);
-    if (!billing) {return res.status(404).json({message: 'Billing record not found'});}
 
     // Prevent payment of an already paid invoice
     if (billing.payment_status === 'paid') {return res.status(409).json({message: 'This invoice has already been paid'});}
@@ -78,7 +82,11 @@ exports.recordPayment = async (req, res) => {
         amount: payment.amount,
         recorded_at: payment.recorded_at,
         recorded_by: payment.recorded_by,
+<<<<<<< Updated upstream
         // organisation: AdminOrg.organisation
+=======
+        organisation: AdminOrg._id
+>>>>>>> Stashed changes
       },
       billing: {
         _id: billing._id,
@@ -96,6 +104,14 @@ exports.recordPayment = async (req, res) => {
       return res.status(409).json({
         message: 'A payment has already been recorded for this invoice'
       });
+    }
+    // Handle validation errors
+    if (error.status === 404) {
+      return res.status(404).json({message: error.message});
+    }
+
+    if (error.status === 400) {
+      return res.status(400).json({message: error.message});
     }
 
     console.error('Error recording payment:', error);
