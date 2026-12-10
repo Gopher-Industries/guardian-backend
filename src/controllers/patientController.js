@@ -157,6 +157,8 @@ async function buildVisiblePatientFilter(userId, options = {}) {
 // Export shared patient visibility rules for related read controllers.
 exports.buildVisiblePatientFilter = buildVisiblePatientFilter;
 
+exports.getUserOrganizationIds = getUserOrganizationIds;
+
 /**
  * @swagger
  * tags:
@@ -872,17 +874,6 @@ exports.getAssignedPatients = async (req, res) => {
       query.caretaker = user._id;
     } else {
       return res.status(403).json({ message: 'Unauthorized role' });
-    }
-
-    // Approved organisation members must use organisation-based
-    // workflows rather than independent patient routes.
-    if (
-      user.organization &&
-      user.approvalStatus === 'approved'
-    ) {
-      return res.status(403).json({
-        message: 'Approved organization members cannot view patients through independent patient routes. Use organization-based routes instead.'
-      });
     }
 
     // Restrict results to the user's active organisation memberships.

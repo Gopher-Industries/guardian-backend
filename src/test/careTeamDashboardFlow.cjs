@@ -6,7 +6,16 @@ const chaiHttp = require('chai-http');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { createDashboardFixture, authHeader } = require('./helpers/fixtures.cjs');
+const {
+  createDashboardFixture,
+  createCoreFixture,
+  createOrganization,
+  createPatient,
+  authHeader,
+} = require('./helpers/fixtures.cjs');
+
+const Organization = require('../models/Organization');
+const User = require('../models/User');
 
 chai.use(chaiHttp);
 const { expect } = chai;
@@ -42,6 +51,9 @@ describe('care team dashboard and daily report flow', function () {
     expect(assignedRes.body.patients.map((patient) => patient.fullname)).to.include(
       'Active Dashboard Patient'
     );
+    expect(assignedRes.body.patients.map((patient) => patient.fullname)).not.to.include(
+      'Deleted Dashboard Patient'
+    );
 
     const summaryRes = await chai
       .request(app)
@@ -59,6 +71,107 @@ describe('care team dashboard and daily report flow', function () {
         pendingTasks: 1,
       });
     }
+  });
+
+  it('returns only assigned patients belonging to the nurse\'s approved organisation', async () => {
+    const fixture = await createCoreFixture();
+
+    const ownOrganization = await createOrganization({
+      name: 'Nurse Own Organisation',
+      admin: fixture.admin,
+    });
+
+    const otherOrganization = await createOrganization({
+      name: 'Other Organisation',
+      admin: fixture.admin,
+    });
+
+    await Organization.updateOne(
+      { _id: ownOrganization._id },
+      { $addToSet: { staff: fixture.nurse._id } }
+    );
+
+    await User.updateOne(
+      { _id: fixture.nurse._id },
+      {
+        $set: {
+          organization: ownOrganization._id,
+          approvalStatus: 'approved',
+        },
+      }
+    );
+
+    await createPatient({
+      fullname: 'Own Organisation Patient',
+      caretaker: fixture.caretaker,
+      assignedNurses: [fixture.nurse],
+      organization: ownOrganization,
+    });
+
+    await createPatient({
+      fullname: 'Other Organisation Patient',
+      caretaker: fixture.caretaker,
+      assignedNurses: [fixture.nurse],
+      organization: otherOrganization,
+    });
+
+    const assignedRes = await chai
+      .request(app)
+      .get('/api/v1/nurse/assigned-patients')
+      .set('Authorization', authHeader(fixture.nurse));
+
+    expect(assignedRes).to.have.status(200);
+
+    const patientNames = assignedRes.body.patients.map(
+      (patient) => patient.fullname
+    );
+
+    expect(patientNames).to.include('Own Organisation Patient');
+    expect(patientNames).not.to.include('Other Organisation Patient');
+  });
+
+  it('does not return organisation patients for a nurse with pending membership', async () => {
+    const fixture = await createCoreFixture();
+
+    const organization = await createOrganization({
+      name: 'Pending Nurse Organisation',
+      admin: fixture.admin,
+    });
+
+    await Organization.updateOne(
+      { _id: organization._id },
+      { $addToSet: { staff: fixture.nurse._id } }
+    );
+
+    await User.updateOne(
+      { _id: fixture.nurse._id },
+      {
+        $set: {
+          organization: organization._id,
+          approvalStatus: 'pending',
+        },
+      }
+    );
+
+    await createPatient({
+      fullname: 'Pending Organisation Patient',
+      caretaker: fixture.caretaker,
+      assignedNurses: [fixture.nurse],
+      organization,
+    });
+
+    const assignedRes = await chai
+      .request(app)
+      .get('/api/v1/nurse/assigned-patients')
+      .set('Authorization', authHeader(fixture.nurse));
+
+    expect(assignedRes).to.have.status(200);
+
+    const patientNames = assignedRes.body.patients.map(
+      (patient) => patient.fullname
+    );
+
+    expect(patientNames).not.to.include('Pending Organisation Patient');
   });
 
   it('returns caretaker reports, tasks and dashboard summary when available', async () => {

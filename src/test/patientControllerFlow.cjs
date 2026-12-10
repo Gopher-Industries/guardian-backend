@@ -9,6 +9,7 @@ const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
 const { seedRoles, createUser, createPatient, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 const Patient = require('../models/Patient');
+const Organization = require('../models/Organization');
 const User = require('../models/User');
 const EntryReport = require('../models/EntryReport');
 
@@ -279,5 +280,205 @@ describe('patient controller flow', function () {
       .delete(`/api/v1/patients/entryreport/${saved._id}`)
       .set('Authorization', authHeader(nurse));
     expect(deleted).to.have.status(200);
+  });
+
+  it('allows assigned nurses and caretakers to access only their organisation patients', async () => {
+    const roles = await seedRoles();
+
+    const adminA = await createUser({
+      fullname: 'Org A Admin',
+      email: 'org-a-admin@example.com',
+      role: roles.admin,
+    });
+    const adminB = await createUser({
+      fullname: 'Org B Admin',
+      email: 'org-b-admin@example.com',
+      role: roles.admin,
+    });
+
+    const orgA = await createOrganization({ name: 'Org A', admin: adminA });
+    const orgB = await createOrganization({ name: 'Org B', admin: adminB });
+
+    const nurse = await createUser({
+      fullname: 'Org A Nurse',
+      email: 'org-a-nurse@example.com',
+      role: roles.nurse,
+      organization: orgA._id,
+      approvalStatus: 'approved',
+    });
+    const caretaker = await createUser({
+      fullname: 'Org A Caretaker',
+      email: 'org-a-caretaker@example.com',
+      role: roles.caretaker,
+      organization: orgA._id,
+      approvalStatus: 'approved',
+    });
+
+    await Organization.updateOne(
+      { _id: orgA._id },
+      { $addToSet: { staff: { $each: [nurse._id, caretaker._id] } } }
+    );
+
+    const orgPatient = await createPatient({
+      fullname: 'Org A Patient',
+      caretaker,
+      assignedNurses: [nurse],
+      organization: orgA._id,
+    });
+
+    const otherOrgPatient = await createPatient({
+      fullname: 'Org B Patient',
+      caretaker,
+      assignedNurses: [nurse],
+      organization: orgB._id,
+    });
+
+    const nurseResponse = await chai
+      .request(app)
+      .get('/api/v1/patients/assigned-patients')
+      .set('Authorization', authHeader(nurse));
+
+    expect(nurseResponse).to.have.status(200);
+    expect(nurseResponse.body.map(p => p._id)).to.include(orgPatient._id.toString());
+    expect(nurseResponse.body.map(p => p._id)).not.to.include(otherOrgPatient._id.toString());
+
+    const caretakerResponse = await chai
+      .request(app)
+      .get('/api/v1/patients/assigned-patients')
+      .set('Authorization', authHeader(caretaker));
+
+    expect(caretakerResponse).to.have.status(200);
+    expect(caretakerResponse.body.map(p => p._id)).to.include(orgPatient._id.toString());
+    expect(caretakerResponse.body.map(p => p._id)).not.to.include(otherOrgPatient._id.toString());
+  });
+
+  it('prevents pending nurses and caretakers from viewing organisation patients', async () => {
+    const roles = await seedRoles();
+
+    const admin = await createUser({
+      fullname: 'Pending Test Admin',
+      email: 'pending-test-admin@example.com',
+      role: roles.admin,
+    });
+
+    const org = await createOrganization({
+      name: 'Pending Test Org',
+      admin,
+    });
+
+    const nurse = await createUser({
+      fullname: 'Pending Nurse',
+      email: 'pending-nurse@example.com',
+      role: roles.nurse,
+      organization: org._id,
+      approvalStatus: 'pending',
+    });
+
+    const caretaker = await createUser({
+      fullname: 'Pending Caretaker',
+      email: 'pending-caretaker@example.com',
+      role: roles.caretaker,
+      organization: org._id,
+      approvalStatus: 'pending',
+    });
+
+    const patient = await createPatient({
+      fullname: 'Pending Org Patient',
+      caretaker,
+      assignedNurses: [nurse],
+      organization: org._id,
+    });
+
+    for (const user of [nurse, caretaker]) {
+      const response = await chai
+        .request(app)
+        .get('/api/v1/patients/assigned-patients')
+        .set('Authorization', authHeader(user));
+
+      expect(response).to.have.status(200);
+      expect(response.body.map(p => p._id)).not.to.include(patient._id.toString());
+    }
+  });
+
+  it('preserves assigned-patient access for independent nurses and caretakers', async () => {
+    const roles = await seedRoles();
+
+    const nurse = await createUser({
+      fullname: 'Independent Nurse',
+      email: 'independent-nurse@example.com',
+      role: roles.nurse,
+    });
+
+    const caretaker = await createUser({
+      fullname: 'Independent Caretaker',
+      email: 'independent-caretaker@example.com',
+      role: roles.caretaker,
+    });
+
+    const nursePatient = await createPatient({
+      fullname: 'Independent Nurse Patient',
+      caretaker,
+      assignedNurses: [nurse],
+    });
+
+    const caretakerResponse = await chai
+      .request(app)
+      .get('/api/v1/patients/assigned-patients')
+      .set('Authorization', authHeader(caretaker));
+
+    expect(caretakerResponse).to.have.status(200);
+    expect(caretakerResponse.body.map(p => p._id))
+      .to.include(nursePatient._id.toString());
+
+    const nurseResponse = await chai
+      .request(app)
+      .get('/api/v1/patients/assigned-patients')
+      .set('Authorization', authHeader(nurse));
+
+    expect(nurseResponse).to.have.status(200);
+    expect(nurseResponse.body.map(p => p._id))
+      .to.include(nursePatient._id.toString());
+  });
+
+  it('excludes soft-deleted patients from assigned-patient results', async () => {
+    const roles = await seedRoles();
+
+    const nurse = await createUser({
+      fullname: 'Deleted Patient Nurse',
+      email: 'deleted-patient-nurse@example.com',
+      role: roles.nurse,
+    });
+
+    const caretaker = await createUser({
+      fullname: 'Deleted Patient Caretaker',
+      email: 'deleted-patient-caretaker@example.com',
+      role: roles.caretaker,
+    });
+
+    const activePatient = await createPatient({
+      fullname: 'Active Patient',
+      caretaker,
+      assignedNurses: [nurse],
+    });
+
+    const deletedPatient = await createPatient({
+      fullname: 'Deleted Patient',
+      caretaker,
+      assignedNurses: [nurse],
+      isDeleted: true,
+    });
+
+    for (const user of [nurse, caretaker]) {
+      const response = await chai
+        .request(app)
+        .get('/api/v1/patients/assigned-patients')
+        .set('Authorization', authHeader(user));
+
+      expect(response).to.have.status(200);
+
+      const patientIds = response.body.map(p => p._id);
+      expect(patientIds).to.include(activePatient._id.toString());
+      expect(patientIds).not.to.include(deletedPatient._id.toString());
+    }
   });
 });

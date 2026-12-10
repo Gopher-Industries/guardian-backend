@@ -4,6 +4,8 @@ const Patient = require('../models/Patient'); // only for population types
 const Task = require('../models/Task'); // only for dashboard summary
 const PatientLog = require('../models/PatientLog'); // only for population types
 
+const { getUserOrganizationIds } = require('./patientController');
+
 function taskAssigneeQuery(userId) {
   return {
     $or: [
@@ -109,23 +111,38 @@ exports.getAllNurses = async (req, res) => {
 exports.getAssignedPatientsForNurse = async (req, res) => {
   try {
     const nurse = await User.findById(req.user._id)
-      .select('-password_hash -__v')
-      .populate({
-        path: 'assignedPatients',
-        select: 'fullname dateOfBirth gender caretaker assignedNurses created_at updated_at',
-        populate: [
-          { path: 'caretaker', select: 'fullname email' },
-          { path: 'assignedNurses', select: 'fullname email' }
-        ]
-      });
+      .select('fullname');
 
     if (!nurse) return res.status(404).json({ error: 'Nurse not found' });
 
-    const patients = (nurse.assignedPatients || []).map(p => p.toObject());
+    // Resolve the nurse's authorised organisation memberships.
+    const organizationIds = await getUserOrganizationIds(nurse._id);
 
-    res.status(200).json({ nurse: { id: nurse._id, fullname: nurse.fullname }, patients });
+    // Return only assigned, non-deleted patients within the nurse's scope.
+    const patientFilter = {
+      assignedNurses: nurse._id,
+      isDeleted: { $ne: true },
+      organization: organizationIds.length
+        ? { $in: organizationIds }
+        : null,
+    };
+
+    const patients = await Patient.find(patientFilter)
+      .select('fullname dateOfBirth gender caretaker assignedNurses created_at updated_at')
+      .populate([
+        { path: 'caretaker', select: 'fullname email' },
+        { path: 'assignedNurses', select: 'fullname email' },
+      ]);
+
+    res.status(200).json({
+      nurse: { id: nurse._id, fullname: nurse.fullname },
+      patients,
+    });
   } catch (err) {
-    res.status(500).json({ error: 'Error fetching assigned patients', details: err.message });
+    res.status(500).json({
+      error: 'Error fetching assigned patients',
+      details: err.message,
+    });
   }
 };
 

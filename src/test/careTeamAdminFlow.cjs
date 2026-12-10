@@ -7,7 +7,7 @@ const mongoose = require('mongoose');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { seedRoles, createUser, createPatient, authHeader } = require('./helpers/fixtures.cjs');
+const { seedRoles, createUser, createPatient, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 const Task = require('../models/Task');
 const DailyReport = require('../models/DailyReport');
 
@@ -25,9 +25,10 @@ describe('care team and admin controller flow', function () {
   it('covers admin inline nurse/caretaker routes and patient overview branch', async () => {
     const roles = await seedRoles();
     const admin = await createUser({ fullname: 'Inline Admin', email: 'inline-admin@example.com', role: roles.admin });
-    const nurse = await createUser({ fullname: 'Inline Nurse', email: 'inline-nurse@example.com', role: roles.nurse });
-    const caretaker = await createUser({ fullname: 'Inline Caretaker', email: 'inline-caretaker@example.com', role: roles.caretaker });
-    const patient = await createPatient({ fullname: 'Overview Patient', caretaker, assignedNurses: [nurse] });
+    const organization = await createOrganization({ name: 'Inline Admin Org', admin });
+    const nurse = await createUser({ fullname: 'Inline Nurse', email: 'inline-nurse@example.com', role: roles.nurse, organization: organization._id });
+    const caretaker = await createUser({ fullname: 'Inline Caretaker', email: 'inline-caretaker@example.com', role: roles.caretaker, organization: organization._id });
+    const patient = await createPatient({ fullname: 'Overview Patient', caretaker, assignedNurses: [nurse], organization: organization._id });
     await Task.create({ description: 'Overview Task', dueDate: new Date('2026-06-01'), priority: 'high', status: 'completed', patient: patient._id, caretaker: caretaker._id, nurse_id: nurse._id });
 
     const approve = await chai
@@ -62,6 +63,47 @@ describe('care team and admin controller flow', function () {
       .set('Authorization', authHeader(admin));
     expect(overview).to.have.status(200);
     expect(overview.body.taskCompletionRate).to.equal(100);
+  });
+
+  it('prevents an admin from viewing another organisation patient overview', async () => {
+    const roles = await seedRoles();
+
+    const admin = await createUser({
+      fullname: 'Scoped Admin',
+      email: 'scoped-admin@example.com',
+      role: roles.admin,
+    });
+    await createOrganization({ name: 'Admin Org', admin });
+
+    const otherAdmin = await createUser({
+      fullname: 'Other Admin',
+      email: 'other-admin@example.com',
+      role: roles.admin,
+    });
+    const otherOrganization = await createOrganization({
+      name: 'Other Org',
+      admin: otherAdmin,
+    });
+
+    const otherCaretaker = await createUser({
+      fullname: 'Other Caretaker',
+      email: 'other-caretaker@example.com',
+      role: roles.caretaker,
+      organization: otherOrganization._id,
+    });
+
+    const otherPatient = await createPatient({
+      fullname: 'Other Organisation Patient',
+      caretaker: otherCaretaker,
+      organization: otherOrganization._id,
+    });
+
+    const response = await chai
+      .request(app)
+      .get(`/api/v1/admin/patient-overview/${otherPatient._id}`)
+      .set('Authorization', authHeader(admin));
+
+    expect(response).to.have.status(404);
   });
 
   it('covers caretaker profile, profile update and task filter branches', async () => {

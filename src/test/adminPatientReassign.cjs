@@ -518,4 +518,59 @@ describe('admin patient reassign flow', function () {
     expect(res.statusCode).to.equal(404);
     expect(res.body).to.deep.equal({ message: 'Organization not found for admin' });
   });
+
+  it('returns a patient overview for a patient in the admin organisation', async () => {
+    const fixture = await buildFixture();
+
+    const req = {
+      params: { id: String(fixture.patient._id) },
+      query: { orgId: String(fixture.organization._id) },
+      user: { _id: String(fixture.admin._id) },
+    };
+    const res = makeRes();
+
+    await adminPatientController.patientOverview(req, res);
+
+    expect(res.statusCode).to.equal(200);
+    expect(String(res.body.patient._id)).to.equal(String(fixture.patient._id));
+    expect(res.body).to.have.property('healthRecords');
+    expect(res.body).to.have.property('carePlan');
+    expect(res.body).to.have.property('tasks');
+    expect(res.body).to.have.property('logs');
+    expect(res.body).to.have.property('taskCompletionRate');
+  });
+
+  it('prevents an admin from viewing another organisation patient overview', async () => {
+    const fixture = await buildFixture();
+    const roleIds = await Role.find({}).lean().then((roles) =>
+      roles.reduce((acc, role) => {
+        acc[role.name] = role._id;
+        return acc;
+      }, {})
+    );
+    const otherOrg = await buildSecondOrg(roleIds);
+
+    const otherPatient = await Patient.create({
+      fullname: 'Other Organisation Patient',
+      gender: 'female',
+      dateOfBirth: new Date('1975-08-12'),
+      organization: otherOrg.otherOrganization._id,
+      caretaker: otherOrg.otherCaretaker._id,
+      assignedNurses: [otherOrg.otherNurse._id],
+      assignedDoctor: otherOrg.otherDoctor._id,
+      dateOfAdmitting: new Date('2026-03-26'),
+    });
+
+    const req = {
+      params: { id: String(otherPatient._id) },
+      query: { orgId: String(fixture.organization._id) },
+      user: { _id: String(fixture.admin._id) },
+    };
+    const res = makeRes();
+
+    await adminPatientController.patientOverview(req, res);
+
+    expect(res.statusCode).to.equal(404);
+    expect(res.body).to.deep.equal({ message: 'Patient not found' });
+  });
 });

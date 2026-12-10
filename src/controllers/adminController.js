@@ -217,9 +217,14 @@ async function validateAdminRelatedStaff(relatedStaffIds, assigneeId, organizati
  */
 exports.getPatientOverview = async (req, res) => {
   try {
+    // organisation-scoped patient lookup
     const { patientId } = req.params;
+    const adminOrganization = await findAdminOrg(req.user._id, req.query?.orgId);
 
-    const patientDetails = await Patient.findById(patientId)
+    const patientDetails = await Patient.findOne({
+      _id: patientId,
+      organization: adminOrganization._id,
+    })
       .populate('caretaker')
       .populate('assignedNurses')
       .lean();
