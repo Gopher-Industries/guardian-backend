@@ -1,3 +1,8 @@
+const {
+  getTaskOrganizationScope,
+  isObjectId,
+  sameId
+} = require('../utils/taskAccess');
 const Task = require('../models/Task');
 const Patient = require('../models/Patient');
 const User = require('../models/User');
@@ -118,26 +123,54 @@ async function getPatientForRequest(req, patientId) {
   return { ok: true, patient: access.patient };
 }
 
-async function getScopedTaskFilter(req, patientId) {
-  const role = await getRequestUserRole(req);
+async function getScopedTaskFilter(req, patientId, assigneeId) {
+  const scope = await getTaskOrganizationScope(req);
 
-  if (role === 'admin') {
-    if (!patientId) return { ok: true, filter: {} };
-    const patient = await Patient.findOne({ _id: patientId, isDeleted: { $ne: true } }).select('_id').lean();
-    if (!patient) return { ok: false, status: 404, message: 'Patient not found' };
-    return { ok: true, filter: { patient: patient._id } };
-  }
+  if (!scope.ok) return scope;
 
-  if (patientId) {
-    const access = await validateAccessiblePatient(req.user._id, patientId);
-    if (!access.ok) return { ok: false, status: access.status, message: access.error };
-    return { ok: true, filter: { patient: access.patient._id } };
-  }
+  const conditions = [scope.filter];
 
-  const patientIds = await getAccessiblePatientIds(req.user._id);
-  return {
-    ok: true,
-    filter: {
+  if (patientId !== undefined) {
+    if (!isObjectId(patientId)) {
+      return {
+        ok: false,
+        status: 400,
+        message: 'Invalid patientId format'
+      };
+    }
+
+    if (!scope.patientIds.some(id =>
+      sameId(id, patientId.toLowerCase()))) {
+      return {
+        ok: false,
+        status: 404,
+        message: 'Patient not found'
+      };
+    }
+
+    if (scope.roleName !== 'admin') {
+      const access = await validateAccessiblePatient(
+        req.user._id,
+        patientId
+      );
+
+      if (!access.ok) {
+        return {
+          ok: false,
+          status: access.status,
+          message: access.error
+        };
+      }
+    }
+
+    conditions.push({ patient: patientId });
+
+  } else if (scope.roleName !== 'admin') {
+    const patientIds = await getAccessiblePatientIds(
+      req.user._id
+    );
+
+    conditions.push({
       $or: [
         { patient: { $in: patientIds } },
         { assignee: req.user._id },
@@ -145,7 +178,34 @@ async function getScopedTaskFilter(req, patientId) {
         { caretaker: req.user._id },
         { nurse_id: req.user._id }
       ]
+    });
+  }
+
+  if (assigneeId !== undefined) {
+    if (!isObjectId(assigneeId)) {
+      return {
+        ok: false,
+        status: 400,
+        message: 'Invalid assigneeId format'
+      };
     }
+
+    if (!scope.staffIds.some(id =>
+      sameId(id, assigneeId.toLowerCase()))) {
+      return {
+        ok: false,
+        status: 404,
+        message: 'Assignee not found'
+      };
+    }
+
+    conditions.push(taskAssigneeFilter(assigneeId));
+  }
+
+  return {
+    ok: true,
+    filter: { $and: conditions },
+    staffIds: scope.staffIds
   };
 }
 
@@ -490,17 +550,41 @@ exports.deleteTask = async (req, res) => {
 
 exports.getAllTasks = async (req, res) => {
   try {
-    const { status, priority, patientId, assigneeId, page = '1', limit = '20' } = req.query;
-    const scoped = await getScopedTaskFilter(req, patientId);
-    if (!scoped.ok) return res.status(scoped.status).json({ message: scoped.message });
+    const {
+      status,
+      priority,
+      patientId,
+      assigneeId,
+      page = '1',
+      limit = '20'
+    } = req.query;
+
+    const scoped = await getScopedTaskFilter(req, patientId, assigneeId);
+
+    if (!scoped.ok) {
+      return res.status(scoped.status).json({
+        message: scoped.message
+      });
+    }
 
     const query = { ...scoped.filter };
 
+    if (
+      status !== undefined &&
+      !['pending', 'in progress', 'completed'].includes(status)
+    ) {
+      return res.status(400).json({ message: 'Invalid status' });
+    }
+
+    if (
+      priority !== undefined &&
+      !['low', 'medium', 'high'].includes(priority)
+    ) {
+      return res.status(400).json({ message: 'Invalid priority' });
+    }
+
     if (status) query.status = status;
     if (priority) query.priority = priority;
-    if (assigneeId) {
-      query.$and = [...(query.$and || []), taskAssigneeFilter(assigneeId)];
-    }
 
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
@@ -511,7 +595,15 @@ exports.getAllTasks = async (req, res) => {
         .populate('patient', 'fullname gender')
         .populate('assignee', 'fullname email')
         .populate('relatedStaff', 'fullname email')
-        .populate('setBy', 'fullname email')
+        .populate({
+          path: 'setBy',
+          select: 'fullname email',
+          match: {
+            $and: [
+              { _id: { $in: scoped.staffIds } }
+            ]
+          }
+        })
         .sort({ dueDate: 1 })
         .skip(skip)
         .limit(limitNum),
@@ -525,44 +617,87 @@ exports.getAllTasks = async (req, res) => {
       totalPages: Math.ceil(total / limitNum),
       items
     });
+
   } catch (error) {
-    return res.status(500).json({ message: 'Error fetching tasks', details: error.message });
+    return res.status(500).json({
+      message: 'Error fetching tasks',
+      details: error.message
+    });
   }
 };
 
 exports.getTasksByPatient = async (req, res) => {
   try {
     const { patientId } = req.params;
+
     const scoped = await getScopedTaskFilter(req, patientId);
-    if (!scoped.ok) return res.status(scoped.status).json({ message: scoped.message });
+
+    if (!scoped.ok) {
+      return res.status(scoped.status).json({
+        message: scoped.message
+      });
+    }
 
     const tasks = await Task.find(scoped.filter)
       .populate('assignee', 'fullname email')
       .populate('relatedStaff', 'fullname email')
-      .populate('setBy', 'fullname email')
+      .populate({
+        path: 'setBy',
+        select: 'fullname email',
+        match: {
+          $and: [
+            { _id: { $in: scoped.staffIds } }
+          ]
+        }
+      })
       .sort({ dueDate: 1 });
+
     return res.status(200).json(tasks);
+
   } catch (error) {
-    return res.status(500).json({ message: 'Error fetching patient tasks', details: error.message });
+    return res.status(500).json({
+      message: 'Error fetching patient tasks',
+      details: error.message
+    });
   }
 };
 
 exports.getTasksByAssignee = async (req, res) => {
   try {
     const { assigneeId } = req.params;
-    const scoped = await getScopedTaskFilter(req);
-    if (!scoped.ok) return res.status(scoped.status).json({ message: scoped.message });
 
-    const tasks = await Task.find({
-      ...scoped.filter,
-      $and: [...(scoped.filter.$and || []), taskAssigneeFilter(assigneeId)]
-    })
+    const scoped = await getScopedTaskFilter(
+      req,
+      undefined,
+      assigneeId
+    );
+
+    if (!scoped.ok) {
+      return res.status(scoped.status).json({
+        message: scoped.message
+      });
+    }
+
+    const tasks = await Task.find(scoped.filter)
       .populate('patient', 'fullname gender')
       .populate('relatedStaff', 'fullname email')
-      .populate('setBy', 'fullname email')
+      .populate({
+        path: 'setBy',
+        select: 'fullname email',
+        match: {
+          $and: [
+            { _id: { $in: scoped.staffIds } }
+          ]
+        }
+      })
       .sort({ dueDate: 1 });
+
     return res.status(200).json(tasks);
+
   } catch (error) {
-    return res.status(500).json({ message: 'Error fetching assignee tasks', details: error.message });
+    return res.status(500).json({
+      message: 'Error fetching assignee tasks',
+      details: error.message
+    });
   }
 };

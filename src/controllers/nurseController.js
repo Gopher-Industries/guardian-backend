@@ -2,6 +2,7 @@ const User = require('../models/User');
 const Role = require('../models/Role');
 const Patient = require('../models/Patient'); // only for population types
 const Task = require('../models/Task'); // only for dashboard summary
+const { getTaskOrganizationScope } = require('../utils/taskAccess');
 const PatientLog = require('../models/PatientLog'); // only for population types
 
 function taskAssigneeQuery(userId) {
@@ -203,6 +204,11 @@ exports.getAssignedPatientsForNurse = async (req, res) => {
 exports.getDashboardSummary = async (req, res) => {
   try {
     const nurseId = req.user._id;
+    const scope = await getTaskOrganizationScope(req);
+    if (!scope.ok) {
+      return res.status(scope.status).json({ error: scope.message });
+    }
+    const taskQuery = { $and: [scope.filter, taskAssigneeQuery(nurseId)] };
     const now = new Date();
     const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
 
@@ -217,10 +223,12 @@ exports.getDashboardSummary = async (req, res) => {
     ] = await Promise.all([
       Patient.countDocuments({ assignedNurses: nurseId }),
       Patient.countDocuments({ assignedNurses: nurseId, isDeleted: false }),
-      Task.countDocuments(taskAssigneeQuery(nurseId)),
-      Task.countDocuments({ ...taskAssigneeQuery(nurseId), status: 'completed' }),
-      Task.countDocuments({ ...taskAssigneeQuery(nurseId), status: 'in progress' }),
-      Task.countDocuments({ ...taskAssigneeQuery(nurseId), status: { $ne: 'completed' }, dueDate: { $lt: now } }),
+      Task.countDocuments(taskQuery),
+      Task.countDocuments({ $and: [taskQuery, { status: 'completed' }] }),
+      Task.countDocuments({ $and: [taskQuery, { status: 'in progress' }] }),
+      Task.countDocuments({
+        $and: [taskQuery, { status: { $ne: 'completed' }, dueDate: { $lt: now } }]
+      }),
       PatientLog.countDocuments({ createdBy: nurseId, createdAt: { $gte: sevenDaysAgo } }),
     ]);
 

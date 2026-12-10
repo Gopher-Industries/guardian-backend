@@ -6,7 +6,7 @@ const chaiHttp = require('chai-http');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { createCoreFixture, authHeader } = require('./helpers/fixtures.cjs');
+const { createCoreFixture, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 
 chai.use(chaiHttp);
 const { expect } = chai;
@@ -27,7 +27,10 @@ describe('rbac flow', function () {
   });
 
   it('rejects non-admin users from admin-only routes', async () => {
-    const { nurse } = await createCoreFixture();
+    const { admin, nurse } = await createCoreFixture();
+    const organization = await createOrganization({ name: 'RBAC Test Organisation', admin });
+    nurse.organization = organization._id;
+    await nurse.save();
 
     const res = await chai
       .request(app)
@@ -40,6 +43,9 @@ describe('rbac flow', function () {
 
   it('allows admin users to access admin-only routes', async () => {
     const { admin } = await createCoreFixture();
+    const organization = await createOrganization({ name: 'RBAC Test Organisation', admin });
+    admin.organization = organization._id;
+    await admin.save();
 
     const res = await chai
       .request(app)

@@ -20,7 +20,7 @@ describe('care team dashboard and daily report flow', function () {
   after(disconnectTestDb);
 
   it('returns nurse profile, assigned patients and dashboard summary when available', async () => {
-    const fixture = await createDashboardFixture();
+    const fixture = await createDashboardFixture({ withOrganization: true });
 
     const profileRes = await chai
       .request(app)
@@ -62,7 +62,7 @@ describe('care team dashboard and daily report flow', function () {
   });
 
   it('returns caretaker reports, tasks and dashboard summary when available', async () => {
-    const fixture = await createDashboardFixture();
+    const fixture = await createDashboardFixture({ withOrganization: true });
 
     const createReportRes = await chai
       .request(app)
@@ -106,20 +106,17 @@ describe('care team dashboard and daily report flow', function () {
 
     const summaryRes = await chai
       .request(app)
-      .get('/api/v1/nurse/dashboard-summary')
-      .set('Authorization', authHeader(fixture.nurse));
+      .get('/api/v1/caretaker/dashboard-summary')
+      .set('Authorization', authHeader(fixture.caretaker));
 
-    expect(summaryRes.status).to.be.oneOf([200, 404]);
-
-    if (summaryRes.status === 200) {
-      expect(summaryRes.body).to.include({
-        totalPatients: 2,
-        totalActivePatients: 1,
-        totalTasks: 2,
-        completedTasks: 1,
-        pendingTasks: 1,
-      });
-    }
+    expect(summaryRes).to.have.status(200);
+    expect(summaryRes.body).to.include({
+      totalPatients: 2,
+      totalActivePatients: 1,
+      totalTasks: 2,
+      completedTasks: 1,
+      pendingTasks: 1,
+    });
   });
 
   it('lists doctors and caretakers using authenticated directory routes', async () => {
