@@ -83,19 +83,22 @@ describe('care team and admin controller flow', function () {
       .set('Authorization', authHeader(caretaker));
     expect(profile).to.have.status(200);
 
-    const missingUpdateId = await chai
+    // Without caretakerId the caller's own profile is updated.
+    const updateWithoutId = await chai
       .request(app)
       .put('/api/v1/caretaker/profile')
       .set('Authorization', authHeader(caretaker))
       .send({ fullname: 'No Id' });
-    expect(missingUpdateId).to.have.status(400);
+    expect(updateWithoutId).to.have.status(200);
+    expect(updateWithoutId.body.profile.fullname).to.equal('No Id');
 
-    const updateMissingUser = await chai
+    // Someone else's ID is refused (see caretakerProfileUpdate.cjs).
+    const updateOtherUser = await chai
       .request(app)
       .put('/api/v1/caretaker/profile')
       .set('Authorization', authHeader(caretaker))
       .send({ caretakerId: new mongoose.Types.ObjectId(), fullname: 'Missing' });
-    expect(updateMissingUser).to.have.status(404);
+    expect(updateOtherUser).to.have.status(403);
 
     const update = await chai
       .request(app)

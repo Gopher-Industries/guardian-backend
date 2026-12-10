@@ -88,24 +88,110 @@ exports.getProfile = async (req, res) => {
 };
 
 
+// Personal details a caretaker can change on their own profile. Anything
+// else (role, email, password, organisation, approval status, assigned
+// patients, payroll details) has its own flow and is refused here.
+const CARETAKER_EDITABLE_FIELDS = [
+  "fullname",
+  "firstName",
+  "surname",
+  "title",
+  "phone",
+  "primaryContactNumber",
+  "dateOfBirth",
+];
+
+/**
+ * @swagger
+ * /api/v1/caretaker/profile:
+ *   put:
+ *     summary: Update the logged-in caretaker's own profile
+ *     description: >-
+ *       Only the caretaker's own profile can be updated, and only the fields
+ *       listed below. Any other field is refused with 400.
+ *     tags: [Caretaker]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               caretakerId:
+ *                 type: string
+ *                 description: Optional. If sent, it must be the caller's own ID.
+ *               fullname: { type: string }
+ *               firstName: { type: string }
+ *               surname: { type: string }
+ *               title: { type: string }
+ *               phone: { type: string }
+ *               primaryContactNumber: { type: string }
+ *               dateOfBirth: { type: string, format: date }
+ *     responses:
+ *       200:
+ *         description: Caretaker profile updated successfully
+ *       400:
+ *         description: A field can't be changed here, or a value is invalid
+ *       403:
+ *         description: Not a caretaker, or caretakerId is someone else's
+ *       404:
+ *         description: Caretaker not found
+ */
 exports.updateProfile = async (req, res) => {
   try {
-    const { caretakerId, ...updates } = req.body;
+    const userId = req.user._id;
+    const { caretakerId, ...fields } = req.body || {};
 
-    if (!caretakerId) {
-      return res.status(400).json({ error: "Missing caretakerId" });
+    // Older clients may still send caretakerId. It is only accepted when it
+    // is the caller's own ID, so nobody can update another user's account.
+    if (caretakerId !== undefined && String(caretakerId) !== String(userId)) {
+      return res.status(403).json({ error: "You can only update your own profile" });
     }
 
-    const updatedCaretaker = await User.findByIdAndUpdate(
-  caretakerId,
-  { $set: updates },
-  { new: true, runValidators: true, context: "query" }
-)
-  .select("-password_hash -__v")
-  .populate("role", "name")
-  .populate("assignedPatients", "fullname age gender")
-  .lean();
+    const notAllowed = Object.keys(fields).filter(
+      (key) => !CARETAKER_EDITABLE_FIELDS.includes(key)
+    );
+    if (notAllowed.length) {
+      return res.status(400).json({
+        error: "These fields can't be changed here",
+        fields: notAllowed,
+      });
+    }
 
+    const updates = {};
+    for (const [key, value] of Object.entries(fields)) {
+      if (key === "dateOfBirth") {
+        const date = typeof value === "string" ? new Date(value) : null;
+        if (!date || Number.isNaN(date.getTime())) {
+          return res.status(400).json({ error: "dateOfBirth must be a valid date" });
+        }
+        updates.dateOfBirth = date;
+      } else if (typeof value !== "string") {
+        return res.status(400).json({ error: `${key} must be text` });
+      } else {
+        updates[key] = value.trim();
+      }
+    }
+
+    if (updates.fullname === "") {
+      return res.status(400).json({ error: "fullname can't be empty" });
+    }
+    if (!Object.keys(updates).length) {
+      return res.status(400).json({ error: "No profile fields to update" });
+    }
+    updates.updated_at = new Date();
+
+    const updatedCaretaker = await User.findByIdAndUpdate(
+      userId,
+      { $set: updates },
+      { new: true, runValidators: true, context: "query" }
+    )
+      .select("-password_hash -__v")
+      .populate("role", "name")
+      .populate("assignedPatients", "fullname age gender")
+      .lean();
 
     if (!updatedCaretaker) {
       return res.status(404).json({ error: "Caretaker not found" });
@@ -116,10 +202,8 @@ exports.updateProfile = async (req, res) => {
       profile: updatedCaretaker,
     });
   } catch (error) {
-    res.status(500).json({
-      error: "Error updating profile",
-      details: error.message,
-    });
+    console.error("Error updating caretaker profile:", error);
+    res.status(500).json({ error: "Error updating profile" });
   }
 };
 

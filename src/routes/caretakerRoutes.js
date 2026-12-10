@@ -11,7 +11,7 @@ router.get('/tasks', verifyToken, caretakerController.getTasks);
 
 router.post('/tasks', verifyToken, verifyRole(['caretaker']), caretakerController.createTask);
 
-router.put('/profile', verifyToken, caretakerController.updateProfile);
+router.put('/profile', verifyToken, verifyRole(['caretaker']), caretakerController.updateProfile);
 router.get('/', verifyToken, requireOrgMember, caretakerController.getAllCaretakers);
 router.post('/reports', verifyToken, verifyRole('caretaker'), dailyReportController.createReport);
 router.get('/reports', verifyToken, verifyRole('caretaker'), dailyReportController.getReports);
