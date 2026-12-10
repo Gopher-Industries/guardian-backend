@@ -2,6 +2,9 @@ const express = require('express');
 const router = express.Router();
 const userController = require('../controllers/userController');
 const verifyToken = require('../middleware/verifyToken');
+const requireOrgMember = require('../middleware/requireOrgMember');
+const User = require('../models/User');
+const { USER_ADMIN_LIST_FIELDS } = require('../utils/userFields');
 const checkPasswordExpiry = require('../middleware/checkPasswordExpiry');
 const { registerSchema, loginSchema, validationMiddleware } = require('../middleware/validationMiddleware');
 const verifyRole = require('../middleware/verifyRole');
@@ -512,10 +515,10 @@ router.post('/reset-password', userController.resetPassword);
  *       500:
  *         description: Internal server error.
  */
-router.get('/search-user', verifyToken, userController.searchUser);
-router.get('/', verifyToken, async (req, res) => {
+router.get('/search-user', verifyToken, requireOrgMember, userController.searchUser);
+router.get('/', verifyToken, verifyRole(['admin']), requireOrgMember, async (req, res) => {
   try {
-    const users = await User.find().select('-password_hash -taxFileNumber -superannuationFundName -superMemberNumber -bankAccountName -accountNumber -bsb');
+    const users = await User.find({ _id: { $in: req.scope.staffIds } }).select(USER_ADMIN_LIST_FIELDS);
     res.status(200).json(users);
   } catch (error) {
     res.status(400).json({ error: error.message });

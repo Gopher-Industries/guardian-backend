@@ -668,7 +668,7 @@ exports.searchUser = async (req, res) => {
       
 
          // Fetch all users
-const users = await User.find({}, "_id fullname organization").lean();
+const users = await User.find({ _id: { $in: req.scope.staffIds } }, "_id fullname").lean();
 // First check whether the search text matches a user ID
 const userById = users.find(
     user => String(user._id) === search.trim()
