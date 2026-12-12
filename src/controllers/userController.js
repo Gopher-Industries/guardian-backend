@@ -41,12 +41,14 @@ exports.BLOCKED_ACCOUNT_STATUSES = BLOCKED_ACCOUNT_STATUSES;
  *                 example: Password123
  *               role:
  *                 type: string
+ *                 enum: [doctor, nurse, caretaker]
+ *                 description: Defaults to caretaker. Admin accounts can't be created through registration.
  *                 example: nurse
  *     responses:
  *       201:
  *         description: User registered successfully.
  *       400:
- *         description: Bad request. Could be due to missing fields or an invalid email/password.
+ *         description: Bad request. Could be due to missing fields, an invalid email/password or a role that can't be chosen.
  */
 exports.registerUser = async (req, res) => {
   try {

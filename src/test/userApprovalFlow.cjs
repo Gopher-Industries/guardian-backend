@@ -6,15 +6,16 @@ const chaiHttp = require('chai-http');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { seedRoles, createUser, authHeader } = require('./helpers/fixtures.cjs');
-const Organization = require('../models/Organization');
+const { seedRoles, createUser, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 const User = require('../models/User');
 
 chai.use(chaiHttp);
 const { expect } = chai;
 const app = createTestApp();
 
-describe('user approval and role checks', function () {
+// Scope, role and cross-organisation cases are covered in roleApprovalFlow.cjs.
+// This file covers self-approval and accounts that are no longer active.
+describe('user approval: self-approval and inactive accounts', function () {
   this.timeout(15000);
 
   before(connectTestDb);
@@ -24,79 +25,69 @@ describe('user approval and role checks', function () {
   async function setup() {
     const roles = await seedRoles();
 
-    const adminA = await createUser({
+    const admin = await createUser({
       fullname: 'Admin A', email: 'admin-a@test.local', role: roles.admin, approvalStatus: 'approved',
     });
-    const adminB = await createUser({
-      fullname: 'Admin B', email: 'admin-b@test.local', role: roles.admin, approvalStatus: 'approved',
+    // A pending admin who created their own organisation, so they pass the
+    // role check and the organisation scope check for their own account.
+    const pendingAdmin = await createUser({
+      fullname: 'Pending Admin', email: 'pending-admin@test.local', role: roles.admin, approvalStatus: 'pending',
     });
-    const orgA = await Organization.create({ name: 'Org A', createdBy: adminA._id, staff: [adminA._id] });
-    const orgB = await Organization.create({ name: 'Org B', createdBy: adminB._id, staff: [adminB._id] });
-    adminA.organization = orgA._id;
-    adminB.organization = orgB._id;
-    await adminA.save();
-    await adminB.save();
+    const org = await createOrganization({ name: 'Org A', admin, members: [pendingAdmin] });
+    const ownOrg = await createOrganization({ name: 'Own Org', admin: pendingAdmin });
+    await User.updateOne({ _id: admin._id }, { organization: org._id });
+    await User.updateOne({ _id: pendingAdmin._id }, { organization: ownOrg._id });
 
     const pendingNurse = await createUser({
-      fullname: 'Pending Nurse', email: 'pending@test.local', role: roles.nurse,
-      organization: orgA._id, approvalStatus: 'pending',
-    });
-    const otherPending = await createUser({
-      fullname: 'Other Pending', email: 'other-pending@test.local', role: roles.caretaker,
-      organization: orgA._id, approvalStatus: 'pending',
+      fullname: 'Pending Nurse', email: 'pending-nurse@test.local', role: roles.nurse,
+      organization: org._id, approvalStatus: 'pending',
     });
 
-    return { roles, adminA, adminB, orgA, orgB, pendingNurse, otherPending };
+    return { roles, admin, pendingAdmin, org, ownOrg, pendingNurse };
   }
 
-  it('lets an admin approve a pending user in their own organization', async () => {
-    const { adminA, pendingNurse } = await setup();
+  it('does not let a pending admin approve their own account', async () => {
+    const { pendingAdmin } = await setup();
 
     const res = await chai.request(app)
-      .patch(`/api/v1/auth/approve/${pendingNurse._id}`)
-      .set('Authorization', authHeader(adminA));
+      .patch(`/api/v1/auth/approve/${pendingAdmin._id}`)
+      .set('Authorization', authHeader(pendingAdmin));
+
+    expect(res).to.have.status(403);
+    expect(res.body.error).to.equal('You cannot approve your own account');
+
+    const saved = await User.findById(pendingAdmin._id).lean();
+    expect(saved.approvalStatus).to.equal('pending');
+    expect(saved.approvedBy).to.equal(null);
+    expect(saved.approvedAt).to.equal(null);
+  });
+
+  it('still lets another admin of the organisation approve that admin', async () => {
+    const { admin, pendingAdmin, org } = await setup();
+    await User.updateOne({ _id: pendingAdmin._id }, { organization: org._id });
+
+    const res = await chai.request(app)
+      .patch(`/api/v1/auth/approve/${pendingAdmin._id}`)
+      .set('Authorization', authHeader(admin));
 
     expect(res).to.have.status(200);
-    const saved = await User.findById(pendingNurse._id).lean();
+    const saved = await User.findById(pendingAdmin._id).lean();
     expect(saved.approvalStatus).to.equal('approved');
-    expect(String(saved.approvedBy)).to.equal(String(adminA._id));
+    expect(String(saved.approvedBy)).to.equal(String(admin._id));
   });
 
-  it('does not let an admin approve a user from another organization', async () => {
-    const { adminB, pendingNurse } = await setup();
+  for (const status of ['deactivated', 'rejected']) {
+    it(`blocks a ${status} admin who still holds a token`, async () => {
+      const { admin, pendingNurse } = await setup();
+      await User.updateOne({ _id: admin._id }, { approvalStatus: status });
 
-    const res = await chai.request(app)
-      .patch(`/api/v1/auth/approve/${pendingNurse._id}`)
-      .set('Authorization', authHeader(adminB));
-
-    expect(res).to.have.status(403);
-    const saved = await User.findById(pendingNurse._id).lean();
-    expect(saved.approvalStatus).to.equal('pending');
-  });
-
-  it('does not let a pending non-admin approve themselves or others', async () => {
-    const { pendingNurse, otherPending } = await setup();
-
-    for (const target of [pendingNurse, otherPending]) {
       const res = await chai.request(app)
-        .patch(`/api/v1/auth/approve/${target._id}`)
-        .set('Authorization', authHeader(pendingNurse));
+        .patch(`/api/v1/auth/approve/${pendingNurse._id}`)
+        .set('Authorization', authHeader(admin));
 
       expect(res).to.have.status(403);
-    }
-
-    const saved = await User.find({ _id: { $in: [pendingNurse._id, otherPending._id] } }).lean();
-    saved.forEach(user => expect(user.approvalStatus).to.equal('pending'));
-  });
-
-  it('blocks a deactivated admin who still holds a token', async () => {
-    const { adminA, pendingNurse } = await setup();
-    await User.updateOne({ _id: adminA._id }, { approvalStatus: 'deactivated' });
-
-    const res = await chai.request(app)
-      .patch(`/api/v1/auth/approve/${pendingNurse._id}`)
-      .set('Authorization', authHeader(adminA));
-
-    expect(res).to.have.status(403);
-  });
+      const saved = await User.findById(pendingNurse._id).lean();
+      expect(saved.approvalStatus).to.equal('pending');
+    });
+  }
 });
