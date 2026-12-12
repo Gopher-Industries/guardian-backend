@@ -11931,6 +11931,12 @@
                   },
                   "role": {
                     "type": "string",
+                    "enum": [
+                      "doctor",
+                      "nurse",
+                      "caretaker"
+                    ],
+                    "description": "Defaults to caretaker. Admin accounts can't be created through registration.",
                     "example": "nurse"
                   }
                 }
@@ -11973,7 +11979,7 @@
             }
           },
           "400": {
-            "description": "Bad request. Could be due to missing fields or an invalid email/password.",
+            "description": "Bad request. Could be due to missing fields, an invalid email/password or a role that can't be chosen.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12045,7 +12051,7 @@
             "description": "Unauthorized"
           },
           "403": {
-            "description": "The caller lacks the required role or organisation permissions."
+            "description": "The caller lacks the required role or organisation permissions, their account is not active, or they are approving their own account."
           },
           "404": {
             "description": "User not found"

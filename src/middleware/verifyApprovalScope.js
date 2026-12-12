@@ -8,6 +8,11 @@ async function verifyApprovalScope(req, res, next) {
     return res.status(400).json({ error: 'Invalid user ID' });
   }
 
+  // Nobody can approve their own account, even an admin of the organisation.
+  if (String(userId) === String(req.user._id)) {
+    return res.status(403).json({ error: 'You cannot approve your own account' });
+  }
+
   try {
     const target = await User.findById(userId).select('organization').lean();
     if (!target) {
