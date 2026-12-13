@@ -67,6 +67,11 @@ const RosterSchema = new mongoose.Schema(
       default: null
    },
 
+    reminderRevision: {
+      type: String,
+      default: null
+    },
+
     assignedStaff: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
