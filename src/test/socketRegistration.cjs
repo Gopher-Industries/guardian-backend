@@ -32,11 +32,13 @@ describe('Socket registration requires a login token', () => {
   let url;
   let handlers;
   const clients = [];
+  // Lets a test move the server's clock forward, e.g. past a token's expiry.
+  let clockOffsetMs = 0;
 
   before((done) => {
     httpServer = http.createServer();
     io = new Server(httpServer);
-    handlers = attachSocketHandlers(io, { secret: SECRET });
+    handlers = attachSocketHandlers(io, { secret: SECRET, now: () => Date.now() + clockOffsetMs });
     httpServer.listen(0, '127.0.0.1', () => {
       url = `http://127.0.0.1:${httpServer.address().port}`;
       done();
@@ -44,6 +46,7 @@ describe('Socket registration requires a login token', () => {
   });
 
   afterEach(() => {
+    clockOffsetMs = 0;
     while (clients.length) clients.pop().close();
   });
 
@@ -127,6 +130,23 @@ describe('Socket registration requires a login token', () => {
       expect(handlers.messagingUsers[ALICE]).to.equal(undefined);
     });
 
+    it('rejects a password reset token as the app creates it today (user ID only)', async () => {
+      const socket = await connect();
+      // Same shape as the token in a password reset link: only _id, 15 minutes.
+      const resetToken = jwt.sign({ _id: ALICE }, SECRET, { expiresIn: '15m' });
+      expect((await socket.emitWithAck('register', resetToken)).ok).to.equal(false);
+      expect((await socket.emitWithAck('registerMessaging', resetToken)).ok).to.equal(false);
+      expect(handlers.connectedUsers[ALICE]).to.equal(undefined);
+      expect(handlers.messagingUsers[ALICE]).to.equal(undefined);
+    });
+
+    it('rejects a token with no expiry time', async () => {
+      const socket = await connect();
+      const noExpiry = jwt.sign({ _id: ALICE, email: `${ALICE}@example.com` }, SECRET);
+      expect((await socket.emitWithAck('register', noExpiry)).ok).to.equal(false);
+      expect((await socket.emitWithAck('registerMessaging', noExpiry)).ok).to.equal(false);
+    });
+
     it('rejects empty and non-string values', async () => {
       const socket = await connect();
       for (const value of [null, '', 123, { _id: ALICE }]) {
@@ -187,11 +207,67 @@ describe('Socket registration requires a login token', () => {
     });
   });
 
+  describe('when the login token expires', () => {
+    const EXPIRED = { message: 'Your login token has expired. Register again with a new token.' };
+
+    it('keeps sending notifications while the token is still valid', async () => {
+      const alice = await connect();
+      await alice.emitWithAck('register', tokenFor(ALICE, { expiresIn: 60 }));
+
+      clockOffsetMs = 50 * 1000;
+      const received = nextEvent(alice, 'notification:new');
+      handlers.emitToUser(ALICE, 'notification:new', { title: 'Still valid' });
+      expect(await received).to.deep.equal({ title: 'Still valid' });
+    });
+
+    it('stops sending notifications and asks the socket to register again', async () => {
+      const alice = await connect();
+      await alice.emitWithAck('register', tokenFor(ALICE, { expiresIn: 60 }));
+
+      clockOffsetMs = 61 * 1000;
+      const errorEvent = nextEvent(alice, 'registerError');
+      const received = nextEvent(alice, 'notification:new');
+      handlers.emitToUser(ALICE, 'notification:new', { title: 'After expiry' });
+
+      expect(await received).to.equal('none');
+      expect(await errorEvent).to.deep.equal(EXPIRED);
+      expect(handlers.connectedUsers[ALICE]).to.equal(undefined);
+    });
+
+    it('sends again after the socket registers with a new token', async () => {
+      const alice = await connect();
+      await alice.emitWithAck('register', tokenFor(ALICE, { expiresIn: 60 }));
+
+      clockOffsetMs = 61 * 1000;
+      handlers.emitToUser(ALICE, 'notification:new', { title: 'Dropped' });
+      expect(await alice.emitWithAck('register', tokenFor(ALICE))).to.deep.equal({ ok: true });
+
+      const received = nextEvent(alice, 'notification:new');
+      handlers.emitToUser(ALICE, 'notification:new', { title: 'Back again' });
+      expect(await received).to.deep.equal({ title: 'Back again' });
+    });
+
+    it('stops sending messages too', async () => {
+      const alice = await connect();
+      await alice.emitWithAck('registerMessaging', tokenFor(ALICE, { expiresIn: 60 }));
+
+      clockOffsetMs = 61 * 1000;
+      const errorEvent = nextEvent(alice, 'messagingAuthError');
+      const received = nextEvent(alice, 'message:new');
+      handlers.emitMessageToUser(ALICE, 'message:new', { text: 'After expiry' });
+
+      expect(await received).to.equal('none');
+      expect(await errorEvent).to.deep.equal(EXPIRED);
+      expect(handlers.messagingUsers[ALICE]).to.equal(undefined);
+    });
+  });
+
   describe('userIdFromToken', () => {
-    it('returns the user ID for a valid token and null otherwise', () => {
+    it('returns the user ID for a valid login token and null otherwise', () => {
       expect(userIdFromToken(tokenFor(ALICE), SECRET)).to.equal(ALICE);
       expect(userIdFromToken(tokenFor(ALICE), 'other-secret')).to.equal(null);
       expect(userIdFromToken(jwt.sign({ email: 'x@example.com' }, SECRET), SECRET)).to.equal(null);
+      expect(userIdFromToken(jwt.sign({ _id: ALICE }, SECRET, { expiresIn: '15m' }), SECRET)).to.equal(null);
       expect(userIdFromToken(tokenFor(ALICE), '')).to.equal(null);
     });
   });
