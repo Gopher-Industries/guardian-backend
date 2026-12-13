@@ -66,7 +66,7 @@ describe('auth flow', function () {
     expect(second.body.error).to.equal('User already exists with this email');
   });
 
-  it('rejects registration when the role does not exist', async () => {
+  it('rejects registration with a role outside the public allowlist', async () => {
     await seedRoles();
 
     const res = await chai
@@ -80,7 +80,7 @@ describe('auth flow', function () {
       });
 
     expect(res).to.have.status(400);
-    expect(res.body.error).to.equal('manager is an invalid role');
+    expect(res.body.error).to.equal('"role" must be one of [nurse, caretaker, doctor]');
   });
 
   it('logs in an existing user and resets failed login attempts', async () => {
