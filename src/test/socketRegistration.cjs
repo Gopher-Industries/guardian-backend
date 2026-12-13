@@ -118,6 +118,15 @@ describe('Socket registration requires a login token', () => {
       expect((await socket.emitWithAck('register', unsigned)).ok).to.equal(false);
     });
 
+    it('rejects tokens made for another purpose, such as password reset links', async () => {
+      const socket = await connect();
+      const resetToken = jwt.sign({ _id: ALICE, purpose: 'password_reset' }, SECRET, { expiresIn: '15m' });
+      expect((await socket.emitWithAck('register', resetToken)).ok).to.equal(false);
+      expect((await socket.emitWithAck('registerMessaging', resetToken)).ok).to.equal(false);
+      expect(handlers.connectedUsers[ALICE]).to.equal(undefined);
+      expect(handlers.messagingUsers[ALICE]).to.equal(undefined);
+    });
+
     it('rejects empty and non-string values', async () => {
       const socket = await connect();
       for (const value of [null, '', 123, { _id: ALICE }]) {

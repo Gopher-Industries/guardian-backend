@@ -20,7 +20,9 @@ function userIdFromToken(token, secret = process.env.JWT_SECRET) {
 
   try {
     const verified = jwt.verify(rawToken, secret, { algorithms: ['HS256'] });
-    if (!verified || !verified._id) return null;
+    // Only login tokens: tokens made for something else (for example a
+    // password reset link) carry a `purpose` claim and are refused.
+    if (!verified || !verified._id || verified.purpose !== undefined) return null;
     return String(verified._id);
   } catch (error) {
     return null;
