@@ -42,7 +42,7 @@ const { isValidObjectId } = require('mongoose');
  */
 exports.registerUser = async (req, res) => {
   try {
-    const { fullname, email, password, role } = req.body;
+   const { fullname, email, password, role = 'caretaker' } = req.body;
 
     if (!fullname || !email || !password) {
       return res.status(400).json({

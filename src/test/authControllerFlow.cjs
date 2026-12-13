@@ -54,7 +54,7 @@ describe('auth controller flow', function () {
   });
   after(disconnectTestDb);
 
-  it('rejects invalid registration details and missing roles', async () => {
+  it('rejects invalid registration details and defaults omitted role to caretaker', async () => {
     let res = makeRes();
     await userController.registerUser({ body: {} }, res);
     expect(res.statusCode).to.equal(400);
@@ -93,16 +93,15 @@ describe('auth controller flow', function () {
         password: DEFAULT_PASSWORD
       }
     }, res);
-    expect(res.statusCode).to.equal(400);
-    expect(res.body.error).to.equal('A registration role is required');
-    expect(res.body.token).to.equal(undefined);
+    expect(res.statusCode).to.equal(201);
+    expect(res.body.user.role).to.equal('caretaker');
 
     const savedUser = await User.findOne({
       email: 'norole@example.com'
-    });
-    expect(savedUser).to.equal(null);
-  });
+    }).populate('role');
 
+    expect(savedUser.role.name).to.equal('caretaker');
+});
   it('covers login missing user, locked account and password-expiry reminder paths', async () => {
     let res = makeRes();
     await userController.login({ body: { email: 'missing@example.com', password: DEFAULT_PASSWORD } }, res);

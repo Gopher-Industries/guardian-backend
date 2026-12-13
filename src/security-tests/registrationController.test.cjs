@@ -120,17 +120,17 @@ test('controller rejects administrator registration without saving', async () =>
     assert.equal(res.body.token, undefined);
 });
 
-test('controller rejects a missing role without saving', async () => {
+test('controller saves the caretaker role when role is omitted', async () => {
     const body = { ...validRequest };
     delete body.role;
 
     const res = makeResponse();
-
     await registerUser({ body }, res);
 
-    assert.equal(res.statusCode, 400);
-    assert.equal(savedUsers.length, 0);
-    assert.equal(res.body.token, undefined);
+    assert.equal(res.statusCode, 201);
+    assert.equal(savedUsers.length, 1);
+    assert.equal(savedUsers[0].role, 'caretaker-role-id');
+    assert.equal(res.body.user.role, 'caretaker');
 });
 
 test('controller registers a nurse and keeps approval pending', async () => {

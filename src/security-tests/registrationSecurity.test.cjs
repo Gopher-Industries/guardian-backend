@@ -24,13 +24,14 @@ for (const role of ['nurse', 'caretaker', 'doctor']) {
     });
 }
 
-test('registration rejects a missing role', () => {
+test('registration defaults an omitted role to caretaker', () => {
     const request = { ...validRegistration };
     delete request.role;
 
-    const { error } = registerSchema.validate(request);
+    const { error, value } = registerSchema.validate(request);
 
-    assert.ok(error, 'Registration should require a role');
+    assert.equal(error, undefined);
+    assert.equal(value.role, 'caretaker');
 });
 
 test('registration rejects an administrator role', () => {
