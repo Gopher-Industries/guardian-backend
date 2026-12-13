@@ -3,6 +3,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'gmproject';
 
 const chai = require('chai');
 const chaiHttp = require('chai-http');
+const mongoose = require('mongoose');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
@@ -15,6 +16,10 @@ const app = createTestApp();
 
 // Scope, role and cross-organisation cases are covered in roleApprovalFlow.cjs.
 // This file covers self-approval and accounts that are no longer active.
+// A fixed ID with letters in it, so the self-approval tests can write the
+// same ID in upper or mixed case.
+const PENDING_ADMIN_ID = '64b7f0a1c2d3e4f5a6b7c8d9';
+
 describe('user approval: self-approval and inactive accounts', function () {
   this.timeout(15000);
 
@@ -30,8 +35,13 @@ describe('user approval: self-approval and inactive accounts', function () {
     });
     // A pending admin who created their own organisation, so they pass the
     // role check and the organisation scope check for their own account.
-    const pendingAdmin = await createUser({
-      fullname: 'Pending Admin', email: 'pending-admin@test.local', role: roles.admin, approvalStatus: 'pending',
+    const pendingAdmin = await User.create({
+      _id: new mongoose.Types.ObjectId(PENDING_ADMIN_ID),
+      fullname: 'Pending Admin',
+      email: 'pending-admin@test.local',
+      password_hash: 'Password123!',
+      role: roles.admin,
+      approvalStatus: 'pending',
     });
     const org = await createOrganization({ name: 'Org A', admin, members: [pendingAdmin] });
     const ownOrg = await createOrganization({ name: 'Own Org', admin: pendingAdmin });
@@ -46,21 +56,31 @@ describe('user approval: self-approval and inactive accounts', function () {
     return { roles, admin, pendingAdmin, org, ownOrg, pendingNurse };
   }
 
-  it('does not let a pending admin approve their own account', async () => {
-    const { pendingAdmin } = await setup();
+  // MongoDB reads an ID the same way whatever its letter case, so each of
+  // these points at the pending admin's own account and must be blocked.
+  const ownIdForms = [
+    ['as stored', PENDING_ADMIN_ID],
+    ['in upper case', PENDING_ADMIN_ID.toUpperCase()],
+    ['in mixed case', '64B7f0A1c2D3e4F5a6B7c8D9'],
+  ];
 
-    const res = await chai.request(app)
-      .patch(`/api/v1/auth/approve/${pendingAdmin._id}`)
-      .set('Authorization', authHeader(pendingAdmin));
+  for (const [label, ownId] of ownIdForms) {
+    it(`does not let a pending admin approve their own account (ID written ${label})`, async () => {
+      const { pendingAdmin } = await setup();
 
-    expect(res).to.have.status(403);
-    expect(res.body.error).to.equal('You cannot approve your own account');
+      const res = await chai.request(app)
+        .patch(`/api/v1/auth/approve/${ownId}`)
+        .set('Authorization', authHeader(pendingAdmin));
 
-    const saved = await User.findById(pendingAdmin._id).lean();
-    expect(saved.approvalStatus).to.equal('pending');
-    expect(saved.approvedBy).to.equal(null);
-    expect(saved.approvedAt).to.equal(null);
-  });
+      expect(res).to.have.status(403);
+      expect(res.body.error).to.equal('You cannot approve your own account');
+
+      const saved = await User.findById(pendingAdmin._id).lean();
+      expect(saved.approvalStatus).to.equal('pending');
+      expect(saved.approvedBy).to.equal(null);
+      expect(saved.approvedAt).to.equal(null);
+    });
+  }
 
   it('still lets another admin of the organisation approve that admin', async () => {
     const { admin, pendingAdmin, org } = await setup();
