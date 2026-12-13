@@ -1,7 +1,6 @@
 require('dotenv').config();
 
 
-const jwt = require('jsonwebtoken');
 const express = require('express');
 const path = require('path');
 const database = require('./config/db');
@@ -18,6 +17,7 @@ const {
 } = require('./config/corsOptions');
 
 const swaggerUi = require('swagger-ui-express');
+const { attachSocketHandlers } = require('./config/socketHandlers');
 const { setEmit } = require('../socket');
 const { setMessageEmit } = require('../messageSocket');
 
@@ -335,124 +335,9 @@ const io = socketIO(server, {
   allowRequest: buildSocketAllowRequest()
 });
 
-const connectedUsers = Object.create(null);
-const messagingUsers = Object.create(null);
-
-io.on('connection', socket => {
-
-  // Existing socket registration stays unchanged
-  socket.on('register', userId => {
-    if (!userId) return;
-
-    connectedUsers[String(userId)] =
-      socket.id;
-  });
-
-  // Messaging registration uses JWT
-  socket.on('registerMessaging', token => {
-    if (!token) return;
-
-    try {
-      const rawToken =
-        String(token).startsWith('Bearer ')
-          ? String(token).slice(7)
-          : String(token);
-
-      const verified = jwt.verify(
-        rawToken,
-        process.env.JWT_SECRET,
-        {
-          algorithms: ['HS256']
-        }
-      );
-
-      if (!verified || !verified._id) {
-        return;
-      }
-
-      const userId =
-        String(verified._id);
-
-      messagingUsers[userId] =
-        socket.id;
-
-      socket.messagingUserId =
-        userId;
-
-    } catch (error) {
-      socket.emit(
-        'messagingAuthError',
-        {
-          message:
-            'Invalid or expired token.'
-        }
-      );
-    }
-  });
-
-
-  socket.on('disconnect', () => {
-
-    // Existing socket cleanup
-    for (
-      const [uid, sid]
-      of Object.entries(connectedUsers)
-    ) {
-      if (sid === socket.id) {
-        delete connectedUsers[uid];
-        break;
-      }
-    }
-
-    // Messaging cleanup
-    if (
-      socket.messagingUserId &&
-      messagingUsers[
-        socket.messagingUserId
-      ] === socket.id
-    ) {
-      delete messagingUsers[
-        socket.messagingUserId
-      ];
-    }
-  });
-});
-
-function emitToUser(
-  userId,
-  event,
-  payload
-) {
-  const sid =
-    connectedUsers[
-      String(userId)
-    ];
-
-  if (sid) {
-    io.to(sid).emit(
-      event,
-      payload
-    );
-  }
-}
-
-function emitMessageToUser(
-  userId,
-  event,
-  payload
-) {
-  const sid =
-    messagingUsers[
-      String(userId)
-    ];
-
-  if (sid) {
-    io.to(sid).emit(
-      event,
-      payload
-    );
-  }
-}
+// Live notification and messaging sockets. Clients must send their login
+// token to register (see config/socketHandlers.js).
+const { emitToUser, emitMessageToUser } = attachSocketHandlers(io);
 
 setEmit(emitToUser);
 setMessageEmit(emitMessageToUser);
