@@ -108,7 +108,7 @@ router.post('/register', validationMiddleware(registerSchema), userController.re
  *       401:
  *         description: Unauthorized
  *       403:
- *         description: The caller lacks the required role or organisation permissions.
+ *         description: The caller lacks the required role or organisation permissions, their account is not active, or they are approving their own account.
  *       404:
  *         description: User not found
  *       500:

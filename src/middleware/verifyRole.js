@@ -20,6 +20,12 @@ function verifyRole(roles) {
         return res.status(403).json({ message: 'Access denied. Insufficient permissions.' });
       }
 
+      // Rejected or deactivated accounts lose access straight away, even if
+      // they still hold a token issued before the change.
+      if (['rejected', 'deactivated'].includes(user.approvalStatus)) {
+        return res.status(403).json({ message: 'Access denied. Account is not active.' });
+      }
+
       // saving the resolved role on req in case needed later in other middleware/controller logic
       req.userRole = userRole;
       return next();
