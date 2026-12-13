@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const { userListFields } = require('../utils/userFields');
+const { keepPatientIdsInOrgs } = require('../utils/patientScope');
 const escapeRegex = require('../utils/escapeRegex');
 const Role = require('../models/Role');
 const Patient = require('../models/Patient');
@@ -96,6 +97,7 @@ exports.listDoctors = async (req, res) => {
         .lean(),
       User.countDocuments(q)
     ]);
+    if (req.scope.isAdmin) await keepPatientIdsInOrgs(items, req.scope.orgIds);
 
     res.status(200).json({
       doctors: items,

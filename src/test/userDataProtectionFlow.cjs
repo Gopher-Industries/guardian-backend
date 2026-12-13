@@ -398,11 +398,15 @@ describe('user data protection: staff lists and search (Task B)', function () {
       // A nurse and a caretaker who work in both organisations, with one
       // patient in each and one patient with no organisation.
       // Each admin should only see the patient in their own organisation.
+      let patients;
+
       beforeEach(async () => {
         await Organization.updateOne({ _id: b.org._id }, { $addToSet: { staff: { $each: [a.nurse._id, a.caretaker._id] } } });
-        await createPatient({ fullname: 'Patient Alpha', caretaker: a.caretaker, assignedNurses: [a.nurse], organization: a.org });
-        await createPatient({ fullname: 'Patient Bravo', caretaker: a.caretaker, assignedNurses: [a.nurse], organization: b.org });
-        await createPatient({ fullname: 'Patient No Org', caretaker: a.caretaker, assignedNurses: [a.nurse] });
+        patients = {
+          alpha: await createPatient({ fullname: 'Patient Alpha', caretaker: a.caretaker, assignedNurses: [a.nurse], organization: a.org }),
+          bravo: await createPatient({ fullname: 'Patient Bravo', caretaker: a.caretaker, assignedNurses: [a.nurse], organization: b.org }),
+          noOrg: await createPatient({ fullname: 'Patient No Org', caretaker: a.caretaker, assignedNurses: [a.nurse] }),
+        };
       });
 
       const patientNames = (record) => (record.assignedPatients || []).map((p) => p.fullname);
@@ -437,6 +441,29 @@ describe('user data protection: staff lists and search (Task B)', function () {
         expect(caretakers).to.have.status(200);
         const caretaker = caretakers.body.data.find((c) => String(c._id) === String(a.caretaker._id));
         expect(patientNames(caretaker)).to.deep.equal(['Patient Bravo']);
+      });
+
+      it('admin lists that return patient IDs only include the admin\'s organisations', async () => {
+        const idsOf = (record) => (record.assignedPatients || []).map(String);
+        const findUser = (list, user) => list.find((u) => String(u._id) === String(user._id));
+        const alphaOnly = [String(patients.alpha._id)];
+        const bravoOnly = [String(patients.bravo._id)];
+
+        // A doctor in both organisations with all three patients assigned.
+        const doctor = await createUser({ fullname: 'Two Org Doctor', email: 'doctor-both@test.local', roleName: 'doctor', assignedPatients: Object.values(patients).map((p) => p._id) });
+        await Organization.updateMany({ _id: { $in: [a.org._id, b.org._id] } }, { $addToSet: { staff: doctor._id } });
+
+        const staff = await get('/api/v1/admin/staff?limit=100', a.admin);
+        expect(staff).to.have.status(200);
+        expect(idsOf(findUser(staff.body.staff, a.nurse))).to.deep.equal(alphaOnly);
+
+        const users = await get('/api/v1/auth', b.admin);
+        expect(users).to.have.status(200);
+        expect(idsOf(findUser(users.body, a.nurse))).to.deep.equal(bravoOnly);
+
+        const doctors = await get('/api/v1/doctors', a.admin);
+        expect(doctors).to.have.status(200);
+        expect(idsOf(findUser(doctors.body.doctors, doctor))).to.deep.equal(alphaOnly);
       });
 
       it('nurses and caretakers still see all of their own patients', async () => {
