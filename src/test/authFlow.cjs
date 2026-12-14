@@ -211,4 +211,46 @@ describe('auth flow', function () {
     const updatedUser = await User.findById(caretaker._id).lean();
     expect(updatedUser.failedLoginAttempts).to.equal(1);
   });
+
+  it('returns the same login response for an unknown email and an incorrect password', async () => {
+    const roles = await seedRoles();
+
+    const existingUser = await createUser({
+      fullname: 'Existing Login User',
+      email: 'existing-login@example.com',
+      role: roles.caretaker,
+      password: DEFAULT_PASSWORD,
+      approvalStatus: 'approved',
+    });
+
+    // Attempt login with an existing email but an incorrect password.
+    const incorrectPasswordRes = await chai
+      .request(app)
+      .post('/api/v1/auth/login')
+      .send({
+        email: existingUser.email,
+        password: 'Incorrect123!',
+      });
+
+    // Attempt login with an email that does not exist.
+    const unknownEmailRes = await chai
+      .request(app)
+      .post('/api/v1/auth/login')
+      .send({
+        email: 'unknown-login@example.com',
+        password: 'Incorrect123!',
+      });
+
+    // Both requests should produce the same public response.
+    expect(incorrectPasswordRes).to.have.status(400);
+    expect(unknownEmailRes).to.have.status(400);
+
+    expect(unknownEmailRes.body).to.deep.equal(
+      incorrectPasswordRes.body
+    );
+
+    expect(unknownEmailRes.body.error).to.equal(
+      'Incorrect email and password combination'
+    );
+  });
 });
