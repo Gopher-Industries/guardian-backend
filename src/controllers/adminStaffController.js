@@ -7,7 +7,6 @@ const { ensureUserWithRole } = require('../services/userService');
 const { findAdminOrg, addUserToOrgStaff, removeUserFromOrgStaff } = require('../services/orgService');
 const { USER_ADMIN_LIST_FIELDS } = require('../utils/userFields');
 const { keepPatientIdsInOrgs } = require('../utils/patientScope');
-const { getUserOrganizationIds } = require('../services/orgMembershipService');
 
 /**
  * @swagger
@@ -178,7 +177,9 @@ exports.listStaff = async (req, res) => {
         .lean(),
       User.countDocuments(filter)
     ]);
-    await keepPatientIdsInOrgs(staff, await getUserOrganizationIds(req.user._id));
+    // This list is for one organisation (and the roster page counts each
+    // staff member's patients from it), so only keep that organisation's patients.
+    await keepPatientIdsInOrgs(staff, [org._id]);
 
     res.status(200).json({
       staff,

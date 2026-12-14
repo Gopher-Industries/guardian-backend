@@ -466,6 +466,24 @@ describe('user data protection: staff lists and search (Task B)', function () {
         expect(idsOf(findUser(doctors.body.doctors, doctor))).to.deep.equal(alphaOnly);
       });
 
+      it('/admin/staff only returns patient IDs for the selected organisation when an admin manages two', async () => {
+        // Alpha's admin also manages a second organisation. The nurse works in
+        // both, with one patient in each. Selecting either organisation should
+        // only return that organisation's patient IDs, because the roster page
+        // uses this list to count each staff member's patients.
+        const alphaTwo = await createOrganization({ name: 'Alpha Two Org', admin: a.admin, members: [a.nurse] });
+        const alphaTwoPatient = await createPatient({ fullname: 'Patient Alpha Two', caretaker: a.caretaker, assignedNurses: [a.nurse], organization: alphaTwo });
+        const nurseIdsIn = (res) => (res.body.staff.find((u) => String(u._id) === String(a.nurse._id)).assignedPatients || []).map(String);
+
+        const first = await get(`/api/v1/admin/staff?orgId=${a.org._id}&limit=100`, a.admin);
+        expect(first).to.have.status(200);
+        expect(nurseIdsIn(first)).to.deep.equal([String(patients.alpha._id)]);
+
+        const second = await get(`/api/v1/admin/staff?orgId=${alphaTwo._id}&limit=100`, a.admin);
+        expect(second).to.have.status(200);
+        expect(nurseIdsIn(second)).to.deep.equal([String(alphaTwoPatient._id)]);
+      });
+
       it('nurses and caretakers still see all of their own patients', async () => {
         const nurse = await profile('/api/v1/nurse/profile', { nurseId: String(a.nurse._id) }, a.nurse);
         expect(nurse).to.have.status(200);
