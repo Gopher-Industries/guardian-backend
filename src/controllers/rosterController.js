@@ -1,5 +1,6 @@
 const Roster = require('../models/Roster');
 const User = require('../models/User');
+const { randomUUID } = require('node:crypto');
 
 const staffPopulation = {
   path: 'assignedStaff',
@@ -255,6 +256,14 @@ exports.updateRoster = async (req, res) => {
     if (endTime !== undefined) roster.endTime = endTime;
     if (clockOnTime !== undefined) roster.clockOnTime = clockOnTime;
     if (clockOffTime !== undefined) roster.clockOffTime = clockOffTime;
+
+    const reminderFields = ['assignedStaff', 'date', 'startTime', 'endTime'];
+
+    if (reminderFields.some(field => roster.isModified(field))) {
+      roster.reminderRevision = randomUUID();
+      roster.reminderSentAt = null;
+      roster.markModified('reminderSentAt');
+    }
 
     await roster.save();
     await roster.populate(staffPopulation);
