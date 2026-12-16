@@ -8,12 +8,12 @@ async function verifyApprovalScope(req, res, next) {
     return res.status(400).json({ error: 'Invalid user ID' });
   }
 
-  // Nobody can approve their own account, even an admin of the organisation.
+  // Nobody can approve or reject their own account, even an admin of the organisation.
   // Compare as ObjectIds, so the same ID written in upper or mixed case is
   // still recognised as the caller's own account.
   const targetId = new mongoose.Types.ObjectId(userId);
   if (targetId.equals(req.user._id)) {
-    return res.status(403).json({ error: 'You cannot approve your own account' });
+    return res.status(403).json({ error: 'You cannot approve or reject your own account' });
   }
 
   try {

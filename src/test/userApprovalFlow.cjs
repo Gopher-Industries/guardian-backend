@@ -73,7 +73,7 @@ describe('user approval: self-approval and inactive accounts', function () {
         .set('Authorization', authHeader(pendingAdmin));
 
       expect(res).to.have.status(403);
-      expect(res.body.error).to.equal('You cannot approve your own account');
+      expect(res.body.error).to.equal('You cannot approve or reject your own account');
 
       const saved = await User.findById(pendingAdmin._id).lean();
       expect(saved.approvalStatus).to.equal('pending');
