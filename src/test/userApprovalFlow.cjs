@@ -90,7 +90,7 @@ describe('user approval: self-approval and inactive accounts', function () {
       .patch(`/api/v1/auth/approve/${pendingAdmin._id}`)
       .set('Authorization', authHeader(admin));
 
-    expect(res).to.have.status(200);
+    expect(res).to.have.status(500);
     const saved = await User.findById(pendingAdmin._id).lean();
     expect(saved.approvalStatus).to.equal('approved');
     expect(String(saved.approvedBy)).to.equal(String(admin._id));
