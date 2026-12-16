@@ -153,10 +153,62 @@ describe('OTP Security Regression Tests', function () {
 
             expect(res.statusCode).to.equal(400);
         });
+                it('OTP-13: should reject an invalid email format', async function () {
+            const res = await verifyOtp({
+                email: 'invalid-email',
+                otp: validOtp
+            });
+
+            expect(res.statusCode).to.equal(400);
+            expect(res.body.error).to.equal('Invalid email format');
+        });
+
+        it('OTP-14: should reject an email supplied as an object', async function () {
+            const res = await verifyOtp({
+                email: { value: testEmail },
+                otp: validOtp
+            });
+
+            expect(res.statusCode).to.equal(400);
+            expect(res.body.error).to.equal('Invalid email format');
+        });
+
+        it('OTP-15: should reject an OTP supplied as a number', async function () {
+            const res = await verifyOtp({
+                email: testEmail,
+                otp: 123456
+            });
+
+            expect(res.statusCode).to.equal(400);
+            expect(res.body.error).to.equal('OTP must be a six-digit string');
+        });
+
+        it('OTP-16: should reject an OTP supplied as an object', async function () {
+            const res = await verifyOtp({
+                email: testEmail,
+                otp: { value: validOtp }
+            });
+
+            expect(res.statusCode).to.equal(400);
+            expect(res.body.error).to.equal('OTP must be a six-digit string');
+        });
     });
 
     describe('OTP verification and lifecycle', function () {
+        it('OTP-17: should verify a valid OTP beginning with zero', async function () {
+            const leadingZeroOtp = '012345';
+            const record = await createOtp(testEmail, leadingZeroOtp);
 
+            const res = await verifyOtp({
+                email: testEmail,
+                otp: leadingZeroOtp
+            });
+
+            expect(res.statusCode).to.equal(200);
+
+            const remaining = await OTP.findById(record._id);
+            expect(remaining).to.equal(null);
+        });
         it('OTP-01: should verify and consume a valid OTP', async function () {
             const record = await createOtp();
 
