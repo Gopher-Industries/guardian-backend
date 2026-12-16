@@ -3,6 +3,9 @@ const Role = require('../models/Role');
 const Patient = require('../models/Patient'); // only for population types
 const Task = require('../models/Task'); // only for dashboard summary
 const PatientLog = require('../models/PatientLog'); // only for population types
+const { userListFields, assignedPatientsInScope } = require('../utils/userFields');
+const escapeRegex = require('../utils/escapeRegex');
+const { resolveProfileAccess, isPlainText, isValidId } = require('../utils/profileAccess');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -18,18 +21,23 @@ function taskAssigneeQuery(userId) {
 exports.getProfile = async (req, res) => {
   try {
     const { nurseId, email } = req.query;
+    if (!isPlainText(nurseId, email)) return res.status(400).json({ error: 'nurseId and email must be plain text' });
+    if (nurseId && !isValidId(nurseId)) return res.status(400).json({ error: 'nurseId must be a valid ID' });
 
     const query = nurseId ? { _id: nurseId } : email ? { email } : null;
     if (!query) return res.status(400).json({ error: 'Please provide either nurseId or email' });
 
-    const nurse = await User.findOne(query)
-      .select('-password_hash -__v')
-      .populate('role', 'name')
-      .populate('organization', 'name')
-      .populate('assignedPatients', 'fullname gender dateOfBirth')
-      .lean();
+    // Own profile, or a nurse in the caller's organisation (fields by role).
+    const access = await resolveProfileAccess(req, query, 'nurse');
+    if (!access) return res.status(404).json({ error: 'Nurse not found' });
 
-    if (!nurse) return res.status(404).json({ error: 'Nurse not found' });
+    let profileQuery = User.findById(access.userId).select(access.fields).populate('role', 'name');
+    if (access.details) {
+      profileQuery = profileQuery
+        .populate('organization', 'name')
+        .populate(assignedPatientsInScope('fullname gender dateOfBirth', access.orgIds));
+    }
+    const nurse = await profileQuery.lean();
 
     res.status(200).json(nurse);
   } catch (error) {
@@ -73,16 +81,16 @@ exports.getAllNurses = async (req, res) => {
     if (!nurseRole) return res.status(500).json({ error: 'Nurse role not seeded' });
 
     const textFilter = q
-      ? { $or: [{ fullname: new RegExp(q, 'i') }, { email: new RegExp(q, 'i') }] }
+      ? (req.scope.isAdmin ? { $or: [{ fullname: new RegExp(escapeRegex(q), 'i') }, { email: new RegExp(escapeRegex(q), 'i') }] } : { fullname: new RegExp(escapeRegex(q), 'i') })
       : {};
 
-    const filter = { role: nurseRole._id, ...textFilter };
+    const filter = { role: nurseRole._id, _id: { $in: req.scope.staffIds }, ...textFilter };
 
     const [nurses, total] = await Promise.all([
       User.find(filter)
-        .select('-password_hash -__v')
+        .select(userListFields(req.scope.isAdmin))
         .populate('role', 'name')
-        .populate('assignedPatients', 'fullname gender dateOfBirth')
+        .populate(req.scope.isAdmin ? assignedPatientsInScope('fullname gender dateOfBirth', req.scope.orgIds) : [])
         .sort({ fullname: 1 })
         .skip((parseInt(page) - 1) * parseInt(limit))
         .limit(parseInt(limit))

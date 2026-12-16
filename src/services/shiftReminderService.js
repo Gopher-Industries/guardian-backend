@@ -1,11 +1,7 @@
 const Roster = require('../models/Roster');
-const { sendTemplatedEmail } = require('./emailService');
+const emailService = require('./emailService');
 
-async function getUpcomingShifts() {
-  return await Roster.find({
-    assignedStaff: { $ne: null }
-  }).populate('assignedStaff', 'fullname email');
-}
+let checkInProgress = false;
 
 function shouldSendReminder(shift) {
   if (shift.reminderSentAt) {
@@ -20,47 +16,63 @@ function shouldSendReminder(shift) {
 }
 
 async function sendShiftReminder(shift) {
-  if (!shift.assignedStaff || !shift.assignedStaff.email) {
-    return;
+  const recipient = shift.assignedStaff?.email?.trim();
+
+  if (!recipient) {
+    return false;
   }
 
-  await sendTemplatedEmail('shift-reminder', {
-    to: shift.assignedStaff.email,
+  const result = await emailService.sendTemplatedEmail('shift-reminder', {
+    to: recipient,
     name: shift.assignedStaff.fullname,
     shiftStart: `${shift.date}T${shift.startTime}:00`,
     shiftEnd: `${shift.date}T${shift.endTime}:00`,
     location: shift.location
   });
-}
 
-async function markReminderSent(shift) {
-  shift.reminderSentAt = new Date();
-  await shift.save();
+  return result?.status === 'sent';
 }
 
 async function checkShiftReminders() {
-  const shifts = await getUpcomingShifts();
+  if (checkInProgress) {
+    return;
+  }
 
-  for (const shift of shifts) {
-    try {
-      if (!shouldSendReminder(shift)) {
-        continue;
+  checkInProgress = true;
+
+  try {
+    const shifts = await Roster.find({
+      assignedStaff: { $ne: null },
+      reminderSentAt: null
+    }).populate('assignedStaff', 'fullname email');
+
+    for (const shift of shifts) {
+      try {
+        if (!shouldSendReminder(shift) || !(await sendShiftReminder(shift))) {
+          continue;
+        }
+
+        const result = await Roster.updateOne(
+          {
+            _id: shift._id,
+            reminderRevision: shift.reminderRevision ?? null,
+            reminderSentAt: null
+          },
+          { $set: { reminderSentAt: new Date() } }
+        );
+
+        if (result.modifiedCount === 1) {
+          console.log(`Shift reminder sent for shift ${shift.shiftId}`);
+        }
+      } catch (error) {
+        console.error(
+          `Failed to send reminder for shift ${shift.shiftId}: ${error.message}`
+        );
       }
-
-      await sendShiftReminder(shift);
-      await markReminderSent(shift);
-
-      console.log(
-        `Shift reminder sent to ${shift.assignedStaff.email} for shift ${shift.shiftId}`
-      );
-    } catch (error) {
-      console.error(
-        `Failed to send reminder for shift ${shift.shiftId}: ${error.message}`
-      );
     }
+  } finally {
+    checkInProgress = false;
   }
 }
 
-module.exports = {
-  checkShiftReminders
-};
+module.exports = { checkShiftReminders };

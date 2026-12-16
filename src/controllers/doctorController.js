@@ -1,5 +1,8 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const { userListFields } = require('../utils/userFields');
+const { keepPatientIdsInOrgs } = require('../utils/patientScope');
+const escapeRegex = require('../utils/escapeRegex');
 const Role = require('../models/Role');
 const Patient = require('../models/Patient');
 const Doctor = require('../models/Doctor');
@@ -77,23 +80,24 @@ exports.listDoctors = async (req, res) => {
     const limit = asInt(req.query.limit, 20);
     const skip = (page - 1) * limit;
 
-    const q = { role: doctorRoleId };
+    const q = { role: doctorRoleId, _id: { $in: req.scope.staffIds } };
     if (search) {
       q.$or = [
-        { fullname: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } }
+        { fullname: { $regex: escapeRegex(search), $options: 'i' } },
+        ...(req.scope.isAdmin ? [{ email: { $regex: escapeRegex(search), $options: 'i' } }] : [])
       ];
     }
 
     const [items, total] = await Promise.all([
       User.find(q)
-        .select('_id fullname email created_at updated_at')
+        .select(userListFields(req.scope.isAdmin)).populate('role', 'name')
         .sort({ fullname: 1 })
         .skip(skip)
         .limit(limit)
         .lean(),
       User.countDocuments(q)
     ]);
+    if (req.scope.isAdmin) await keepPatientIdsInOrgs(items, req.scope.orgIds);
 
     res.status(200).json({
       doctors: items,

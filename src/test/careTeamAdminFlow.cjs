@@ -7,7 +7,7 @@ const mongoose = require('mongoose');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { seedRoles, createUser, createPatient, authHeader } = require('./helpers/fixtures.cjs');
+const { seedRoles, createUser, createPatient, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 const Task = require('../models/Task');
 const DailyReport = require('../models/DailyReport');
 
@@ -27,6 +27,7 @@ describe('care team and admin controller flow', function () {
     const admin = await createUser({ fullname: 'Inline Admin', email: 'inline-admin@example.com', role: roles.admin });
     const nurse = await createUser({ fullname: 'Inline Nurse', email: 'inline-nurse@example.com', role: roles.nurse });
     const caretaker = await createUser({ fullname: 'Inline Caretaker', email: 'inline-caretaker@example.com', role: roles.caretaker });
+    await createOrganization({ name: 'Inline Org', admin, members: [nurse, caretaker] });
     const patient = await createPatient({ fullname: 'Overview Patient', caretaker, assignedNurses: [nurse] });
     await Task.create({ description: 'Overview Task', dueDate: new Date('2026-06-01'), priority: 'high', status: 'completed', patient: patient._id, caretaker: caretaker._id, nurse_id: nurse._id });
 
@@ -82,19 +83,22 @@ describe('care team and admin controller flow', function () {
       .set('Authorization', authHeader(caretaker));
     expect(profile).to.have.status(200);
 
-    const missingUpdateId = await chai
+    // Without caretakerId the caller's own profile is updated.
+    const updateWithoutId = await chai
       .request(app)
       .put('/api/v1/caretaker/profile')
       .set('Authorization', authHeader(caretaker))
       .send({ fullname: 'No Id' });
-    expect(missingUpdateId).to.have.status(400);
+    expect(updateWithoutId).to.have.status(200);
+    expect(updateWithoutId.body.profile.fullname).to.equal('No Id');
 
-    const updateMissingUser = await chai
+    // Someone else's ID is refused (see caretakerProfileUpdate.cjs).
+    const updateOtherUser = await chai
       .request(app)
       .put('/api/v1/caretaker/profile')
       .set('Authorization', authHeader(caretaker))
       .send({ caretakerId: new mongoose.Types.ObjectId(), fullname: 'Missing' });
-    expect(updateMissingUser).to.have.status(404);
+    expect(updateOtherUser).to.have.status(403);
 
     const update = await chai
       .request(app)
@@ -131,8 +135,9 @@ describe('care team and admin controller flow', function () {
 
   it('covers caretaker reports by patient and nurse list/profile branches', async () => {
     const roles = await seedRoles();
-    const caretaker = await createUser({ fullname: 'Report Caretaker', email: 'report-caretaker@example.com', role: roles.caretaker });
+    const caretaker = await createUser({ fullname: 'Report Caretaker', email: 'report-caretaker@example.com', role: roles.caretaker, approvalStatus: 'approved' });
     const nurse = await createUser({ fullname: 'Report Nurse', email: 'report-nurse@example.com', role: roles.nurse });
+    await createOrganization({ name: 'Report Org', members: [caretaker, nurse] });
     const patient = await createPatient({ fullname: 'Report Patient', caretaker, assignedNurses: [nurse] });
     await DailyReport.create({ patient: patient._id, caretaker: caretaker._id, summary: 'Daily summary' });
 
