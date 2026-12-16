@@ -5,7 +5,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const chai = require('chai');
 const chaiHttp = require('chai-http');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const { MongoMemoryReplSet } = require('mongodb-memory-server');
 const { seedRoles, createUser, createOrganization, authHeader } =
   require('./helpers/fixtures.cjs');
 const User = require('../models/User');
@@ -13,6 +13,7 @@ const verifyRole = require('../middleware/verifyRole');
 const authRouter = require('../routes/user');
 const userController = require('../controllers/userController');
 const { buildSwaggerSpec } = require('../config/swagger');
+const Organization = require('../models/Organization');
 
 chai.use(chaiHttp);
 
@@ -43,7 +44,7 @@ describe('Role and approval authorisation', function () {
   const missingId = new mongoose.Types.ObjectId();
 
   before(async () => {
-    mongo = await MongoMemoryServer.create();
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await mongoose.connect(mongo.getUri());
     const roles = await seedRoles();
 
@@ -240,6 +241,11 @@ describe('Role and approval authorisation', function () {
     assert.equal(repeated.status, 400);
     const afterRepeat = await User.findById(positiveTarget._id);
     assert.equal(afterRepeat.approvedAt.getTime(), saved.approvedAt.getTime());
+    const org = await Organization.findById(afterRepeat.organization).lean();
+      assert.equal(
+        org.staff.filter(id => String(id) === String(afterRepeat._id)).length,
+        1
+      );
   });
 
   it('authorises an administrator linked through staff in a second organisation', async () => {

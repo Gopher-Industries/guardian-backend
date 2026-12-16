@@ -5,6 +5,7 @@ const Role = require('../models/Role');
 const normalizeName = require("../utils/normalizeName");
 const { OTP, generateOTP } = require("../models/otp");
 const { sendPasswordResetEmail, sendPinCodeVerificationEmail } = require('../utils/mailer');
+const Organization = require('../models/Organization');
 
 // Roles a person may pick when signing up on their own. Admin accounts are
 // never created through public registration.
@@ -145,40 +146,68 @@ exports.approveUser = async (req, res) => {
 
   try {
     const now = new Date();
-    const user = await User.findOneAndUpdate(
-      {
-        _id: scope.targetId,
-        organization: scope.organizationId,
-        approvalStatus: 'pending'
-      },
-      {
-        $set: {
-          approvalStatus: 'approved',
-          approvedBy: scope.approverId,
-          approvedAt: now,
-          updated_at: now
+    let user;
+
+    await User.db.transaction(async (session) => {
+      user = await User.findOneAndUpdate(
+        {
+          _id: scope.targetId,
+          organization: scope.organizationId,
+          approvalStatus: 'pending'
+        },
+        {
+          $set: {
+            approvalStatus: 'approved',
+            approvedBy: scope.approverId,
+            approvedAt: now,
+            updated_at: now
+          }
+        },
+        {
+          new: true, // Return the updated document
+          runValidators: true, // Ensure that the update adheres to the schema validation rules
+          session,
         }
-      },
-      {
-        new: true, // Return the updated document
-        runValidators: true // Ensure that the update adheres to the schema validation rules
+      ).select('fullname email role approvalStatus approvedBy approvedAt');
+
+      if (!user) return; // Exit the transaction if no user was updated
+
+      const role = await Role.findById(user.role).select('name').session(session).lean();
+      
+      if (!['nurse', 'caretaker'].includes(role?.name?.toLowerCase())) return;
+
+      const result = await Organization.updateOne(
+        {
+          _id: scope.organizationId,
+          active: { $ne: false },
+          $or: [
+            { createdBy: scope.approverId },
+            { staff: scope.approverId }
+          ]
+        },
+        {
+          $addToSet: { staff: user._id },
+          $set: { updated_at: now }
+        },
+        { session }
+      );
+
+      if (result.matchedCount === 0) {
+        const error = new Error('Approval outside your organisation scope');
+        error.status = 403;
+        throw error;
       }
-    ).select('fullname email approvalStatus approvedBy approvedAt');
+    });
 
     if (!user) {
       const targetInScope = await User.exists({
         _id: scope.targetId,
         organization: scope.organizationId
       })
-      if (!targetInScope) {
-        return res.status(404).json({
-          error: "'User not found in approval scope'"
-        });
-      }
 
-      return res.status(400).json({
-        error: 'User is already approved or is not pending'
-      });
+      return targetInScope
+        ? res.status(400).json({ error: 'User is already approved or is not pending' })
+        : res.status(404).json({ error: 'User not found in approval scope' });
     }
 
     return res.status(200).json({
@@ -194,10 +223,14 @@ exports.approveUser = async (req, res) => {
     });
 
   } catch (error) {
+    if (error.status === 403) {
+      return res.status(403).json({ error: error.message });
+    }
+
     console.error('Error approving user:', error);
 
     return res.status(500).json({
-      error: error.message
+      error: 'Failed to approve user'
     });
   }
 };
