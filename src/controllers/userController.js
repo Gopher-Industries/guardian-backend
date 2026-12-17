@@ -7,6 +7,15 @@ const { OTP, generateOTP } = require("../models/otp");
 const { sendPasswordResetEmail, sendPinCodeVerificationEmail } = require('../utils/mailer');
 const { isValidObjectId } = require('mongoose');
 
+// Roles a person may pick when signing up on their own. Admin accounts are
+// never created through public registration.
+const SELF_REGISTER_ROLES = ['doctor', 'nurse', 'caretaker'];
+const DEFAULT_SELF_REGISTER_ROLE = 'caretaker';
+
+// Accounts in these states may not sign in or use role-protected routes.
+const BLOCKED_ACCOUNT_STATUSES = ['rejected', 'deactivated'];
+exports.BLOCKED_ACCOUNT_STATUSES = BLOCKED_ACCOUNT_STATUSES;
+
 /**
  * @swagger
  * /api/v1/auth/register:
@@ -33,16 +42,18 @@ const { isValidObjectId } = require('mongoose');
  *                 example: Password123
  *               role:
  *                 type: string
+ *                 enum: [doctor, nurse, caretaker]
+ *                 description: Defaults to caretaker. Admin accounts can't be created through registration.
  *                 example: nurse
  *     responses:
  *       201:
  *         description: User registered successfully.
  *       400:
- *         description: Bad request. Could be due to missing fields or an invalid email/password.
+ *         description: Bad request. Could be due to missing fields, an invalid email/password or a role that can't be chosen.
  */
 exports.registerUser = async (req, res) => {
   try {
-   const { fullname, email, password, role = 'caretaker' } = req.body;
+    const { fullname, email, password, role } = req.body;
 
     if (!fullname || !email || !password) {
       return res.status(400).json({
@@ -50,27 +61,21 @@ exports.registerUser = async (req, res) => {
       });
     }
 
-    const publicRegistrationRoles = ['nurse', 'caretaker', 'doctor'];
+    const requestedRole = typeof role === 'string' && role.trim()
+      ? role.trim().toLowerCase()
+      : DEFAULT_SELF_REGISTER_ROLE;
 
-    if (typeof role !== 'string' || !role.trim()) {
+    if (!SELF_REGISTER_ROLES.includes(requestedRole)) {
       return res.status(400).json({
-        error: 'A registration role is required'
+        error: 'Invalid role. Choose doctor, nurse or caretaker.'
       });
     }
 
-    const normalisedRole = role.trim().toLowerCase();
-
-    if (!publicRegistrationRoles.includes(normalisedRole)) {
-      return res.status(400).json({
-        error: 'This role is not allowed for public registration'
-      });
-    }
-
-    const userRole = await Role.findOne({ name: normalisedRole });
+    const userRole = await Role.findOne({ name: requestedRole });
 
     if (!userRole) {
-      return res.status(400).json({
-        error: 'The requested role is not available'
+      return res.status(500).json({
+        error: 'Role is not set up on the server'
       });
     }
 
@@ -106,9 +111,7 @@ exports.registerUser = async (req, res) => {
       approvedAt: null
     });
 
-    if (userRole) {
-      newUser.role = userRole._id;
-    }
+    newUser.role = userRole._id;
 
     await newUser.save();
 
@@ -122,11 +125,8 @@ exports.registerUser = async (req, res) => {
       id: newUser._id,
       fullname: newUser.fullname,
       email: newUser.email,
+      role: userRole.name,
     };
-
-    if (userRole) {
-      userResponse.role = userRole.name;
-    }
 
     res.status(201).json({
       message: 'User registered successfully',
@@ -139,36 +139,48 @@ exports.registerUser = async (req, res) => {
 };
 
 exports.approveUser = async (req, res) => {
-  try {
-    const { userId } = req.params;
+  const scope = req.approvalScope;
+  if (!scope) {
+    return res.status(403).json({ error: 'Approval scope is required' });
+  }
 
-    const user = await User.findById(userId);
+  try {
+    const now = new Date();
+    const user = await User.findOneAndUpdate(
+      {
+        _id: scope.targetId,
+        organization: scope.organizationId,
+        approvalStatus: 'pending'
+      },
+      {
+        $set: {
+          approvalStatus: 'approved',
+          approvedBy: scope.approverId,
+          approvedAt: now,
+          updated_at: now
+        }
+      },
+      {
+        new: true, // Return the updated document
+        runValidators: true // Ensure that the update adheres to the schema validation rules
+      }
+    ).select('fullname email approvalStatus approvedBy approvedAt');
 
     if (!user) {
-      return res.status(404).json({
-        error: 'User not found'
-      });
-    }
+      const targetInScope = await User.exists({
+        _id: scope.targetId,
+        organization: scope.organizationId
+      })
+      if (!targetInScope) {
+        return res.status(404).json({
+          error: "'User not found in approval scope'"
+        });
+      }
 
-    if (user.approvalStatus !== 'pending') {
       return res.status(400).json({
         error: 'User is already approved or is not pending'
       });
     }
-
-   const approver = await User.findOne({ email: req.user.email });
-
-if (!approver) {
-  return res.status(401).json({
-    error: 'Logged-in user not found'
-  });
-}
-
-user.approvalStatus = 'approved';
-user.approvedBy = approver._id;
-user.approvedAt = new Date();
-
-    await user.save();
 
     return res.status(200).json({
       message: 'User approved successfully',
@@ -223,10 +235,10 @@ user.approvedAt = new Date();
 exports.login = async (req, res) => {
   try {
     const user = await User.findOne({ email: req.body.email });
-    if (!user) return res.status(400).json({ error: 'User not found' });
+    if (!user) return res.status(400).json({ error: 'Incorrect email and password combination' });
 
     if (user.failedLoginAttempts !== null && user.failedLoginAttempts !== undefined && user.failedLoginAttempts > 4) {
-      return res.status(400).json({ error: 'Your account has been flagged and locked. Please reset your password' });
+      return res.status(400).json({ error: 'Incorrect email and password combination' });
     }
 
     const isValidPassword = await bcrypt.compare(req.body.password, user.password_hash);
@@ -234,6 +246,10 @@ exports.login = async (req, res) => {
       user.failedLoginAttempts = (user.failedLoginAttempts !== null && user.failedLoginAttempts !== undefined) ? user.failedLoginAttempts + 1 : 1;
       await user.save();
       return res.status(400).json({ error: 'Incorrect email and password combination' });
+    }
+
+    if (BLOCKED_ACCOUNT_STATUSES.includes(user.approvalStatus)) {
+      return res.status(403).json({ error: 'This account is not active. Please contact your organization admin.' });
     }
 
     if (!user.role || !isValidObjectId(user.role)) {
@@ -487,13 +503,15 @@ exports.changePassword = async (req, res) => {
   }
 };
 
-
 /**
  * @swagger
  * /api/v1/auth/reset-password-request:
  *   post:
  *     summary: Request a password reset
- *     description: Sends a password reset link to the user's email.
+ *     description: >
+ *       Sends a password reset link if the email address is registered.
+ *       Registered and unregistered email addresses receive the same
+ *       HTTP 200 response to prevent account enumeration.
  *     tags:
  *       - Authentication
  *     requestBody:
@@ -508,10 +526,21 @@ exports.changePassword = async (req, res) => {
  *                 example: johndoe@example.com
  *     responses:
  *       200:
- *         description: Password reset link sent to the user's email.
- *       404:
- *         description: User not found.
+ *         description: >
+ *           Both registered and unregistered email addresses receive
+ *           the same generic response.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/SuccessMessage'
+ *             example:
+ *               message: "If an account matches that email address, we have sent a password reset link"
+ *       400:
+ *         description: Missing or invalid email.
+ *       500:
+ *         description: Internal server error.
  */
+
 exports.requestPasswordReset = async (req, res) => {
   try {
     const { email } = req.body;
@@ -523,19 +552,25 @@ exports.requestPasswordReset = async (req, res) => {
     const user = await User.findOne({ email });
 
     if (!user) {
-      // TODO? Maybe we should consider returning a success message so attackers can't brute force to find valid email addresses
-      return res.status(404).send({ error: 'User not found' });
+      // Returns a generic success response to prevent email enumeration.
+      return res.status(200).send({ message: 'If an account matches that email address, we have sent a password reset link' });
     }
 
     const token = jwt.sign({ _id: user._id }, process.env.JWT_SECRET, { expiresIn: '15m' });
 
-    const firstName = user.fullname.split(" ")[0];
+    const firstName = user.fullname ? user.fullname.split(" ")[0] : "";
+
+    try {
+      await sendPasswordResetEmail(email, firstName, token);
+    } catch (mailError) {
+      console.error('Failed to send password reset email:', mailError);
+    }
 
     // Send the token to the user's email
-    await sendPasswordResetEmail(email, firstName, token);
-    res.status(200).json({ message: 'Password reset link sent' });
+    res.status(200).json({ message: 'If an account matches that email address, we have sent a password reset link' });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    console.error('Password reset request failed:', error);
+    res.status(500).json({ error: 'Unable to process password reset request' });
   }
 };
 
@@ -663,7 +698,7 @@ exports.searchUser = async (req, res) => {
       
 
          // Fetch all users
-const users = await User.find({}, "_id fullname organization").lean();
+const users = await User.find({ _id: { $in: req.scope.staffIds } }, "_id fullname").lean();
 // First check whether the search text matches a user ID
 const userById = users.find(
     user => String(user._id) === search.trim()

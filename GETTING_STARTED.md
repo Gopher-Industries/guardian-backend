@@ -78,6 +78,11 @@ MONGODB_URI=mongodb://admin:password@mongo:27017/guardian?authSource=admin      
 # Auth — change before any real deployment
 JWT_SECRET=change-me-to-a-long-random-dev-secret
 
+# Websites allowed to call the API from a browser (comma-separated).
+# Leave empty locally; set it to the live dashboard address in production.
+# localhost:5173 / :3000 are allowed automatically outside production.
+CORS_ALLOWED_ORIGINS=
+
 # Email provider (this build is focused on Brevo)
 EMAIL_PROVIDER=brevo
 BREVO_API_KEY=            # paste your Brevo key (xkeysib-...) to send real email
@@ -93,13 +98,14 @@ EMAIL_FROM=no-reply@your-verified-domain.com   # must be verified in Brevo
 
 ## 5. Get an admin token and send your first email
 
-The email endpoints require an **admin**. Create one, then log in:
+The email endpoints require an **admin**. Public registration can't create
+admin accounts, so create a local one with the script (it uses `MONGODB_URI`
+from `.env`, also creates an organisation the admin runs, and refuses to run
+when `NODE_ENV=production`), then log in:
 
 ```bash
-# 1. Register an admin (registration needs no email provider)
-curl -X POST http://localhost:3000/api/v1/auth/register \
-  -H 'Content-Type: application/json' \
-  -d '{"fullname":"Admin User","email":"admin@example.com","password":"Password123!","role":"admin"}'
+# 1. Create a local admin
+npm run create-admin -- --email admin@example.com --password 'Password123!'
 
 # 2. Log in to get a token
 TOKEN=$(curl -s -X POST http://localhost:3000/api/v1/auth/login \
@@ -165,8 +171,8 @@ your own database instead, set `TEST_MONGODB_URI=...` before running.
   (*Senders, Domains & Dedicated IPs*). This is a Brevo setup step, not a bug.
 - **Can't connect to MongoDB** — check `MONGODB_URI` matches how you're running
   (compose host `mongo:27017` vs local `localhost:27018`).
-- **403 on `/api/v1/email/...`** — your token isn't an admin. Register with
-  `"role":"admin"` (step 5).
+- **403 on `/api/v1/email/...`** — your token isn't an admin. Create one with
+  `npm run create-admin` (step 5).
 - **Port already in use** — change `PORT` in `.env`, or stop the process using
   3000 / 27018 / 8025.
 

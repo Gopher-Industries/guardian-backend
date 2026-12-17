@@ -1,4 +1,3 @@
-const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
@@ -13,7 +12,7 @@ const validRegistration = {
 };
 
 for (const role of ['nurse', 'caretaker', 'doctor']) {
-    test(`registration accepts the ${role} role`, () => {
+    it(`registration accepts the ${role} role`, () => {
         const { error, value } = registerSchema.validate({
             ...validRegistration,
             role
@@ -24,7 +23,7 @@ for (const role of ['nurse', 'caretaker', 'doctor']) {
     });
 }
 
-test('registration defaults an omitted role to caretaker', () => {
+it('registration defaults an omitted role to caretaker', () => {
     const request = { ...validRegistration };
     delete request.role;
 
@@ -34,7 +33,7 @@ test('registration defaults an omitted role to caretaker', () => {
     assert.equal(value.role, 'caretaker');
 });
 
-test('registration rejects an administrator role', () => {
+it('registration rejects an administrator role', () => {
     const { error } = registerSchema.validate({
         ...validRegistration,
         role: 'admin'
@@ -43,7 +42,7 @@ test('registration rejects an administrator role', () => {
     assert.ok(error, 'Public registration should reject admin');
 });
 
-test('registration rejects an unknown role', () => {
+it('registration rejects an unknown role', () => {
     const { error } = registerSchema.validate({
         ...validRegistration,
         role: 'unknown'
@@ -52,7 +51,7 @@ test('registration rejects an unknown role', () => {
     assert.ok(error, 'Public registration should reject unknown roles');
 });
 
-test('registration normalises spaces and capital letters', () => {
+it('registration normalises spaces and capital letters', () => {
     const { error, value } = registerSchema.validate({
         ...validRegistration,
         role: ' Nurse '
@@ -68,7 +67,7 @@ for (const [field, value] of Object.entries({
     approvedAt: '2026-11-29T00:00:00Z',
     roleId: '507f1f77bcf86cd799439012'
 })) {
-    test(`registration rejects client-supplied ${field}`, () => {
+   it(`registration rejects client-supplied ${field}`, () => {
         const { error } = registerSchema.validate({
             ...validRegistration,
             [field]: value
@@ -79,7 +78,7 @@ for (const [field, value] of Object.entries({
     });
 }
 
-test('registration rejects an internal ID supplied as the role', () => {
+it('registration rejects an internal ID supplied as the role', () => {
     const { error } = registerSchema.validate({
         ...validRegistration,
         role: '507f1f77bcf86cd799439012'

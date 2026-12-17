@@ -81,13 +81,13 @@ function authHeader(user) {
   return `Bearer ${signToken(user)}`;
 }
 
-async function createOrganization({ name = 'Guardian Test Org', admin }) {
+async function createOrganization({ name = 'Guardian Test Org', admin, members = [] }) {
   return Organization.create({
     name,
     description: 'Integration test organization',
     active: true,
     createdBy: admin?._id,
-    staff: admin?._id ? [admin._id] : [],
+    staff: [admin, ...members].filter(Boolean).map((user) => user._id || user),
   });
 }
 

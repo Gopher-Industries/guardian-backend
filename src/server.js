@@ -1,7 +1,6 @@
 require('dotenv').config();
 
 
-const jwt = require('jsonwebtoken');
 const express = require('express');
 const path = require('path');
 const database = require('./config/db');
@@ -10,26 +9,28 @@ const multer = require('multer');
 const http = require('http');
 const socketIO = require('socket.io');
 const cors = require('cors');
+const securityHeaders = require('./middleware/securityHeaders');
+const {
+  buildCorsOptions,
+  buildSocketCorsOptions,
+  buildSocketAllowRequest,
+} = require('./config/corsOptions');
 
 const swaggerUi = require('swagger-ui-express');
+const { attachSocketHandlers } = require('./config/socketHandlers');
 const { setEmit } = require('../socket');
 const { setMessageEmit } = require('../messageSocket');
 
 const app = express();
 
-// CORS fix
-app.use(cors({
-  origin: '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-}));
+// Security headers (clickjacking protection etc.) on every response
+app.disable('x-powered-by');
+app.use(securityHeaders);
 
-app.options('*', (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS,PATCH');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
-  res.sendStatus(204);
-});
+// CORS: allowed websites come from CORS_ALLOWED_ORIGINS (see config/corsOptions.js)
+const corsOptions = buildCorsOptions();
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 // Create uploads directory locally only (Vercel filesystem is read-only)
 // if (!process.env.VERCEL) {
@@ -329,130 +330,14 @@ app.get('/', (req, res) => {
 const server = http.createServer(app);
 
 const io = socketIO(server, {
-  cors: {
-    origin: '*',
-    methods: ['GET', 'POST']
-  }
+  cors: buildSocketCorsOptions(),
+  // Also check the Origin on WebSocket handshakes (see config/corsOptions.js)
+  allowRequest: buildSocketAllowRequest()
 });
 
-const connectedUsers = Object.create(null);
-const messagingUsers = Object.create(null);
-
-io.on('connection', socket => {
-
-  // Existing socket registration stays unchanged
-  socket.on('register', userId => {
-    if (!userId) return;
-
-    connectedUsers[String(userId)] =
-      socket.id;
-  });
-
-  // Messaging registration uses JWT
-  socket.on('registerMessaging', token => {
-    if (!token) return;
-
-    try {
-      const rawToken =
-        String(token).startsWith('Bearer ')
-          ? String(token).slice(7)
-          : String(token);
-
-      const verified = jwt.verify(
-        rawToken,
-        process.env.JWT_SECRET,
-        {
-          algorithms: ['HS256']
-        }
-      );
-
-      if (!verified || !verified._id) {
-        return;
-      }
-
-      const userId =
-        String(verified._id);
-
-      messagingUsers[userId] =
-        socket.id;
-
-      socket.messagingUserId =
-        userId;
-
-    } catch (error) {
-      socket.emit(
-        'messagingAuthError',
-        {
-          message:
-            'Invalid or expired token.'
-        }
-      );
-    }
-  });
-
-
-  socket.on('disconnect', () => {
-
-    // Existing socket cleanup
-    for (
-      const [uid, sid]
-      of Object.entries(connectedUsers)
-    ) {
-      if (sid === socket.id) {
-        delete connectedUsers[uid];
-        break;
-      }
-    }
-
-    // Messaging cleanup
-    if (
-      socket.messagingUserId &&
-      messagingUsers[
-        socket.messagingUserId
-      ] === socket.id
-    ) {
-      delete messagingUsers[
-        socket.messagingUserId
-      ];
-    }
-  });
-});
-
-function emitToUser(
-  userId,
-  event,
-  payload
-) {
-  const sid =
-    connectedUsers[
-      String(userId)
-    ];
-
-  if (sid) {
-    io.to(sid).emit(
-      event,
-      payload
-    );
-  }
-}
-
-function emitMessageToUser(
-  userId,
-  event,
-  payload
-) {
-  const sid =
-    messagingUsers[
-      String(userId)
-    ];
-
-  if (sid) {
-    io.to(sid).emit(
-      event,
-      payload
-    );
-  }
-}
+// Live notification and messaging sockets. Clients must send their login
+// token to register (see config/socketHandlers.js).
+const { emitToUser, emitMessageToUser } = attachSocketHandlers(io);
 
 setEmit(emitToUser);
 setMessageEmit(emitMessageToUser);

@@ -6,6 +6,9 @@ const Patient = require('../models/Patient');
 const PatientLog = require('../models/PatientLog');
 const notifyRules = require('../services/notifyRules');
 const { queueTaskAssignedEmail } = require('../services/taskEmailService');
+const { userListFields, assignedPatientsInScope } = require('../utils/userFields');
+const escapeRegex = require('../utils/escapeRegex');
+const { resolveProfileAccess, isPlainText, isValidId } = require('../utils/profileAccess');
 
 function taskAssigneeQuery(userId) {
   return {
@@ -47,6 +50,12 @@ function taskAssigneeQuery(userId) {
 exports.getProfile = async (req, res) => {
   try {
     const { caretakerId, email } = req.query;
+    if (!isPlainText(caretakerId, email)) {
+      return res.status(400).json({ error: "caretakerId and email must be plain text" });
+    }
+    if (caretakerId && !isValidId(caretakerId)) {
+      return res.status(400).json({ error: "caretakerId must be a valid ID" });
+    }
 
     const query = caretakerId ? { _id: caretakerId } : email ? { email } : null;
     if (!query) {
@@ -55,16 +64,19 @@ exports.getProfile = async (req, res) => {
         .json({ error: "Please provide either caretakerId or email" });
     }
 
-    const caretaker = await User.findOne(query)
-  .select("-password_hash -__v")
-  .populate("role", "name")
-  .populate("organization", "name")
-  .populate("assignedPatients", "fullname age gender")
-  .lean();
-
-    if (!caretaker) {
+    // Own profile, or a caretaker in the caller's organisation (fields by role).
+    const access = await resolveProfileAccess(req, query, "caretaker");
+    if (!access) {
       return res.status(404).json({ error: "Caretaker not found" });
     }
+
+    let profileQuery = User.findById(access.userId).select(access.fields).populate("role", "name");
+    if (access.details) {
+      profileQuery = profileQuery
+        .populate("organization", "name")
+        .populate(assignedPatientsInScope("fullname age gender", access.orgIds));
+    }
+    const caretaker = await profileQuery.lean();
 
     res.status(200).json(caretaker);
   } catch (error) {
@@ -76,24 +88,110 @@ exports.getProfile = async (req, res) => {
 };
 
 
+// Personal details a caretaker can change on their own profile. Anything
+// else (role, email, password, organisation, approval status, assigned
+// patients, payroll details) has its own flow and is refused here.
+const CARETAKER_EDITABLE_FIELDS = [
+  "fullname",
+  "firstName",
+  "surname",
+  "title",
+  "phone",
+  "primaryContactNumber",
+  "dateOfBirth",
+];
+
+/**
+ * @swagger
+ * /api/v1/caretaker/profile:
+ *   put:
+ *     summary: Update the logged-in caretaker's own profile
+ *     description: >-
+ *       Only the caretaker's own profile can be updated, and only the fields
+ *       listed below. Any other field is refused with 400.
+ *     tags: [Caretaker]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               caretakerId:
+ *                 type: string
+ *                 description: Optional. If sent, it must be the caller's own ID.
+ *               fullname: { type: string }
+ *               firstName: { type: string }
+ *               surname: { type: string }
+ *               title: { type: string }
+ *               phone: { type: string }
+ *               primaryContactNumber: { type: string }
+ *               dateOfBirth: { type: string, format: date }
+ *     responses:
+ *       200:
+ *         description: Caretaker profile updated successfully
+ *       400:
+ *         description: A field can't be changed here, or a value is invalid
+ *       403:
+ *         description: Not a caretaker, or caretakerId is someone else's
+ *       404:
+ *         description: Caretaker not found
+ */
 exports.updateProfile = async (req, res) => {
   try {
-    const { caretakerId, ...updates } = req.body;
+    const userId = req.user._id;
+    const { caretakerId, ...fields } = req.body || {};
 
-    if (!caretakerId) {
-      return res.status(400).json({ error: "Missing caretakerId" });
+    // Older clients may still send caretakerId. It is only accepted when it
+    // is the caller's own ID, so nobody can update another user's account.
+    if (caretakerId !== undefined && String(caretakerId) !== String(userId)) {
+      return res.status(403).json({ error: "You can only update your own profile" });
     }
 
-    const updatedCaretaker = await User.findByIdAndUpdate(
-  caretakerId,
-  { $set: updates },
-  { new: true, runValidators: true, context: "query" }
-)
-  .select("-password_hash -__v")
-  .populate("role", "name")
-  .populate("assignedPatients", "fullname age gender")
-  .lean();
+    const notAllowed = Object.keys(fields).filter(
+      (key) => !CARETAKER_EDITABLE_FIELDS.includes(key)
+    );
+    if (notAllowed.length) {
+      return res.status(400).json({
+        error: "These fields can't be changed here",
+        fields: notAllowed,
+      });
+    }
 
+    const updates = {};
+    for (const [key, value] of Object.entries(fields)) {
+      if (key === "dateOfBirth") {
+        const date = typeof value === "string" ? new Date(value) : null;
+        if (!date || Number.isNaN(date.getTime())) {
+          return res.status(400).json({ error: "dateOfBirth must be a valid date" });
+        }
+        updates.dateOfBirth = date;
+      } else if (typeof value !== "string") {
+        return res.status(400).json({ error: `${key} must be text` });
+      } else {
+        updates[key] = value.trim();
+      }
+    }
+
+    if (updates.fullname === "") {
+      return res.status(400).json({ error: "fullname can't be empty" });
+    }
+    if (!Object.keys(updates).length) {
+      return res.status(400).json({ error: "No profile fields to update" });
+    }
+    updates.updated_at = new Date();
+
+    const updatedCaretaker = await User.findByIdAndUpdate(
+      userId,
+      { $set: updates },
+      { new: true, runValidators: true, context: "query" }
+    )
+      .select("-password_hash -__v")
+      .populate("role", "name")
+      .populate("assignedPatients", "fullname age gender")
+      .lean();
 
     if (!updatedCaretaker) {
       return res.status(404).json({ error: "Caretaker not found" });
@@ -104,10 +202,8 @@ exports.updateProfile = async (req, res) => {
       profile: updatedCaretaker,
     });
   } catch (error) {
-    res.status(500).json({
-      error: "Error updating profile",
-      details: error.message,
-    });
+    console.error("Error updating caretaker profile:", error);
+    res.status(500).json({ error: "Error updating profile" });
   }
 };
 
@@ -356,7 +452,8 @@ exports.getAllCaretakers = async (req, res) => {
     );
     const skip = (page - 1) * limit;
 
-    const { search, email, sort = "-created_at" } = req.query;
+    const { search, email } = req.query;
+    const sort = ["fullname", "-fullname", "created_at", "-created_at"].includes(req.query.sort) ? req.query.sort : "-created_at";
 
     const role = await Role.findOne({ name: "caretaker" });
     if (!role) {
@@ -365,22 +462,22 @@ exports.getAllCaretakers = async (req, res) => {
       });
     }
 
-    const filter = { role: role._id };
+    const filter = { role: role._id, _id: { $in: req.scope.staffIds } };
 
     if (search) {
-      filter.fullname = { $regex: search, $options: "i" };
+      filter.fullname = { $regex: escapeRegex(search), $options: "i" };
     }
 
-    if (email) {
-      filter.email = { $regex: email, $options: "i" };
+    if (email && req.scope.isAdmin) {
+      filter.email = { $regex: escapeRegex(email), $options: "i" };
     }
 
     const [total, caretakers] = await Promise.all([
   User.countDocuments(filter),
   User.find(filter)
-    .select("-password_hash -__v")
+    .select(userListFields(req.scope.isAdmin))
     .populate("role", "name")
-    .populate("assignedPatients", "fullname gender dateOfBirth")
+    .populate(req.scope.isAdmin ? assignedPatientsInScope("fullname gender dateOfBirth", req.scope.orgIds) : [])
     .sort(sort)
     .skip(skip)
     .limit(limit)

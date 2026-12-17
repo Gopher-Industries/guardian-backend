@@ -1,7 +1,3 @@
-process.env.NODE_ENV = 'test';
-process.env.JWT_SECRET = 'login-role-test-secret';
-
-const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -32,30 +28,6 @@ const JwtStub = {
         return jwt.sign(...args);
     }
 };
-
-beforeEach(() => {
-    saveCalls = 0;
-    tokenCalls = 0;
-
-    user = {
-        _id: '507f1f77bcf86cd799439012',
-        fullname: 'Login Test',
-        email: 'login-test@example.com',
-        password_hash: bcrypt.hashSync(PASSWORD, 4),
-        role: ROLE_ID,
-        failedLoginAttempts: 0,
-        lastPasswordChange: new Date(),
-
-        async save() {
-            saveCalls += 1;
-        }
-    };
-
-    roleRecord = {
-        _id: ROLE_ID,
-        name: 'nurse'
-    };
-});
 
 const replacements = {
     '../models/User': UserStub,
@@ -143,71 +115,111 @@ function assertRejectedRole(res) {
     assert.equal(saveCalls, 0);
 }
 
-test('login rejects an account without a role', async () => {
-    delete user.role;
+describe('login role security', function () {
+    let previousSecret;
 
-    const res = makeResponse();
-    await login(loginRequest, res);
-
-    assertRejectedRole(res);
-});
-
-test('login rejects an invalid role ID', async () => {
-    user.role = 'not-a-valid-id';
-
-    const res = makeResponse();
-    await login(loginRequest, res);
-
-    assertRejectedRole(res);
-});
-
-test('login rejects a role missing from the database', async () => {
-    roleRecord = null;
-
-    const res = makeResponse();
-    await login(loginRequest, res);
-
-    assertRejectedRole(res);
-});
-
-for (const role of ['nurse', 'caretaker', 'doctor', 'admin']) {
-    test(`login succeeds for a valid ${role}`, async () => {
-        roleRecord.name = role;
-
-        const res = makeResponse();
-        await login(loginRequest, res);
-
-        assert.equal(res.statusCode, 200);
-        assert.equal(res.body.user.role, role);
-        assert.equal(
-            res.body.user.twoFactorRequired,
-            role !== 'nurse'
-        );
-
-        assert.equal(saveCalls, 1);
-        assert.equal(tokenCalls, 1);
-
-        const decoded = jwt.verify(
-            res.body.token,
-            process.env.JWT_SECRET
-        );
-
-        assert.equal(decoded._id, user._id);
-        assert.equal(decoded.email, user.email);
+    beforeEach(() => {
+        previousSecret = process.env.JWT_SECRET;
+        process.env.JWT_SECRET = 'login-role-test-secret';
     });
-}
 
-for (const [description, name] of [
-    ['missing', undefined],
-    ['blank', '   '],
-    ['non-text', 123]
-]) {
-    test(`login rejects a role with a ${description} name`, async () => {
-        roleRecord.name = name;
+    afterEach(() => {
+        if (previousSecret === undefined) {
+            delete process.env.JWT_SECRET;
+        } else {
+            process.env.JWT_SECRET = previousSecret;
+        }
+    });
+
+    beforeEach(() => {
+        saveCalls = 0;
+        tokenCalls = 0;
+
+        user = {
+            _id: '507f1f77bcf86cd799439012',
+            fullname: 'Login Test',
+            email: 'login-test@example.com',
+            password_hash: bcrypt.hashSync(PASSWORD, 4),
+            role: ROLE_ID,
+            failedLoginAttempts: 0,
+            lastPasswordChange: new Date(),
+
+            async save() {
+                saveCalls += 1;
+            }
+        };
+
+        roleRecord = {
+            _id: ROLE_ID,
+            name: 'nurse'
+        };
+    });
+
+    it('login rejects an account without a role', async () => {
+        delete user.role;
 
         const res = makeResponse();
         await login(loginRequest, res);
 
         assertRejectedRole(res);
     });
-}
+
+    it('login rejects an invalid role ID', async () => {
+        user.role = 'not-a-valid-id';
+
+        const res = makeResponse();
+        await login(loginRequest, res);
+
+        assertRejectedRole(res);
+    });
+
+    it('login rejects a role missing from the database', async () => {
+        roleRecord = null;
+
+        const res = makeResponse();
+        await login(loginRequest, res);
+
+        assertRejectedRole(res);
+    });
+
+    for (const role of ['nurse', 'caretaker', 'doctor', 'admin']) {
+        it(`login succeeds for a valid ${role}`, async () => {
+            roleRecord.name = role;
+
+            const res = makeResponse();
+            await login(loginRequest, res);
+
+            assert.equal(res.statusCode, 200);
+            assert.equal(res.body.user.role, role);
+            assert.equal(
+                res.body.user.twoFactorRequired,
+                role !== 'nurse'
+            );
+
+            assert.equal(saveCalls, 1);
+            assert.equal(tokenCalls, 1);
+
+            const decoded = jwt.verify(
+                res.body.token,
+                process.env.JWT_SECRET
+            );
+
+            assert.equal(decoded._id, user._id);
+            assert.equal(decoded.email, user.email);
+        });
+    }
+
+    for (const [description, name] of [
+        ['missing', undefined],
+        ['blank', '   '],
+        ['non-text', 123]
+    ]) {
+        it(`login rejects a role with a ${description} name`, async () => {
+            roleRecord.name = name;
+
+            const res = makeResponse();
+            await login(loginRequest, res);
+
+            assertRejectedRole(res);
+        });
+    }});

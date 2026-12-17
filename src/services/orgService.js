@@ -94,6 +94,19 @@ async function findAdminOrg(arg1, arg2) {
   throw e;
 }
 
+// IDs of every active org this admin created or is on the staff list of.
+// With orgId, only that org, and only if the admin belongs to it.
+async function listAdminOrgIds(adminUserId, orgId) {
+  const filter = {
+    active: { $ne: false },
+    $or: [{ createdBy: adminUserId }, { staff: adminUserId }],
+  };
+  if (orgId) filter._id = orgId;
+
+  const orgs = await Organization.find(filter).select('_id').lean();
+  return orgs.map((org) => org._id);
+}
+
 /* ----------------------------- Org assertions ----------------------------- */
 
 // check if user belongs to org
@@ -228,13 +241,34 @@ async function removeUserFromOrgStaff(orgArg, userArg) {
   return updatedOrg;
 }
 
+// A freelance caretaker linked to an organisation by one of its admins
+// (through patient creation or reassignment) becomes a member: added to the
+// staff list and, if still pending, approved by that admin. Rejected or
+// deactivated accounts are left unchanged, so they do not gain access.
+async function addLinkedCaretakerToOrg(orgArg, caretakerArg, approvedBy) {
+  const caretakerId = toId(caretakerArg);
+  const caretaker = await User.findById(caretakerId).select('approvalStatus').lean();
+  if (!caretaker || !['pending', 'approved'].includes(caretaker.approvalStatus)) return;
+
+  await addUserToOrgStaff(orgArg, caretakerId);
+
+  if (caretaker.approvalStatus === 'pending') {
+    await User.updateOne(
+      { _id: caretakerId, approvalStatus: 'pending' },
+      { $set: { approvalStatus: 'approved', approvedBy: toId(approvedBy) || null, approvedAt: new Date() } }
+    );
+  }
+}
+
 module.exports = {
   resolveAdminOrg,
   findAdminOrg,
+  listAdminOrgIds,
   assertSameOrg,
   isUserInOrg,
   linkCaretakerToOrgIfFreelance,
   addUserToOrgStaff,
+  addLinkedCaretakerToOrg,
   removeUserFromOrgStaff,
   toId,
 };
