@@ -80,7 +80,7 @@ describe('auth flow', function () {
       });
 
     expect(res).to.have.status(400);
-    expect(res.body.error).to.equal('Invalid role. Choose doctor, nurse or caretaker.');
+    expect(res.body.error).to.equal('"role" must be one of [nurse, caretaker, doctor]');
   });
 
   it('does not let anyone sign up as an admin', async () => {
