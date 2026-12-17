@@ -578,11 +578,25 @@ exports.listPatientsByDoctor = async (req, res) => {
 
       const organisationIds = organisations.map((org) => org._id);
 
-      const patientFilter = {
+      // Start with patients assigned to this doctor within the doctor's active organisation scope.
+      const doctorPatientFilter = {
         assignedDoctor: doctorId,
         organization: organisationIds.length
           ? { $in: organisationIds }
           : null,
+      };
+
+      // Restrict results to patients the signed-in caller can access.
+      // An empty or missing authorised list must fail closed.
+      const authorisedPatientIds = Array.isArray(req.authorisedPatientIds)
+        ? req.authorisedPatientIds
+        : [];
+
+      const patientFilter = {
+        $and: [
+          doctorPatientFilter,
+          { _id: { $in: authorisedPatientIds } }
+        ]
       };
   
       // Since route-level verifyRole(['admin','caretaker','doctor']) already ran,

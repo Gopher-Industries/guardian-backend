@@ -16,12 +16,12 @@ const mongoose = require('mongoose');
 
 const User = require('../models/User');
 const Patient = require('../models/Patient');
-const Organization = require('../models/Organization');
 const PatientAccessGrant = require('../models/PatientAccessGrant');
 const AccessAuditLog = require('../models/AccessAuditLog');
 const RolePermissionSet = require('../models/RolePermissionSet');
 const UserRoleAssignment = require('../models/UserRoleAssignment');
 const Role = require('../models/Role');
+const { getUserOrganizationIds } = require('../services/orgMembershipService');
 
 const { DEFAULT_ROLE_MATRIX, DEFAULT_UNSCOPED_ROLES, DEFAULT_GRANTOR_ROLES } = require('./permissions');
 const { resolveRoles, normaliseRoleName, descendantsOf, wouldCreateCycle } = require('./roleResolver');
@@ -320,33 +320,7 @@ function createMongoRepository() {
     const roleNames = await activeRoleNames(userId);
     const resolved = resolveRoles(roleNames.length ? roleNames : [roleName], matrix);
 
-    // Resolve the user's active organisation memberships from stored records.
-    // Preserve organisation creator access while requiring approved status for staff membership.
-    const organizationConditions = [
-      { createdBy: userId }
-    ];
-
-    const isApprovedStaff =
-      user.approvalStatus === 'approved' &&
-      ['nurse', 'caretaker', 'doctor'].includes(roleName);
-
-    if (isApprovedStaff) {
-      organizationConditions.push(
-        { staff: userId },
-        { _id: user.organization }
-      );
-    }
-
-    const organizations = await Organization.find({
-      active: { $ne: false },
-      $or: organizationConditions
-    })
-      .select('_id')
-      .lean();
-
-    const organizationIds = organizations.map((organization) =>
-      String(organization._id)
-    );
+    const organizationIds = await getUserOrganizationIds(userId);
 
     return {
       id: String(user._id),
@@ -384,39 +358,7 @@ function createMongoRepository() {
   async function getRelatedPatientIds(subjectId) {
     if (!isValidId(subjectId)) return [];
 
-    // Resolve the user's active organisation memberships.
-    const user = await User.findById(subjectId)
-      .populate('role', 'name')
-      .select('organization approvalStatus role')
-      .lean();
-
-    if (!user) return [];
-
-    const roleName = normaliseRoleName(user.role?.name);
-
-    const organizationConditions = [
-      { createdBy: subjectId }
-    ];
-
-    const requiresApproval = ['nurse', 'caretaker'].includes(roleName);
-    const isApprovedMember =
-      !requiresApproval || user.approvalStatus === 'approved';
-
-    if (isApprovedMember && ['nurse', 'caretaker', 'doctor'].includes(roleName)) {
-      organizationConditions.push(
-        { staff: subjectId },
-        { _id: user.organization }
-      );
-    }
-
-    const organizations = await Organization.find({
-      active: { $ne: false },
-      $or: organizationConditions
-    })
-      .select('_id')
-      .lean();
-
-    const organizationIds = organizations.map((org) => org._id);
+    const organizationIds = await getUserOrganizationIds(subjectId);
 
     // Restrict relationship results to the user's organisation scope.
     const organizationFilter = organizationIds.length
@@ -428,10 +370,6 @@ function createMongoRepository() {
       { assignedNurses: subjectId },
       { assignedDoctor: subjectId }
     ];
-
-    if (organizationIds.length) {
-      conditions.push({ organization: { $in: organizationIds } });
-    }
 
     const patients = await Patient.find({
       isDeleted: { $ne: true },

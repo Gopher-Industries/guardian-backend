@@ -53,6 +53,7 @@ describe('access control — mongo repository integration', function () {
   let app;
   let admin;
   let doctor;
+  let otherDoctor;
   let nurse;
   let analyst;
   let caretaker;
@@ -79,6 +80,12 @@ describe('access control — mongo repository integration', function () {
 
     admin = await createUser({ fullname: 'Admin', email: 'admin@ac.test', role: roles.admin, approvalStatus: 'approved' });
     doctor = await createUser({ fullname: 'Dr House', email: 'house@ac.test', role: roles.doctor, approvalStatus: 'approved' });
+    otherDoctor = await createUser({
+      fullname: 'Dr Grey',
+      email: 'grey@ac.test',
+      role: roles.doctor,
+      approvalStatus: 'approved'
+    });
     nurse = await createUser({ fullname: 'Nurse Joy', email: 'joy@ac.test', role: roles.nurse, approvalStatus: 'approved' });
     analyst = await createUser({ fullname: 'Analyst', email: 'analyst@ac.test', role: roles.analyst, approvalStatus: 'approved' });
     caretaker = await createUser({ fullname: 'Caretaker', email: 'care@ac.test', role: roles.caretaker, approvalStatus: 'approved' });
@@ -156,6 +163,49 @@ describe('access control — mongo repository integration', function () {
 
     const denied = await chai.request(app).get(RECORD(bob._id)).set('Authorization', authHeader(analyst));
     expect(denied).to.have.status(403);
+  });
+
+  it('denies a doctor granting access to an unrelated patient in the same organisation', async () => {
+    const org = await createOrganization({
+      admin,
+      members: [doctor, otherDoctor]
+    });
+
+    const relatedPatient = await createPatient({
+      fullname: 'Related Patient',
+      caretaker,
+      assignedDoctor: doctor,
+      organization: org._id
+    });
+
+    const unrelatedPatient = await createPatient({
+      fullname: 'Unrelated Patient',
+      caretaker,
+      assignedDoctor: otherDoctor,
+      organization: org._id
+    });
+
+    const res = await chai
+      .request(app)
+      .post('/api/v1/access/grants')
+      .set('Authorization', authHeader(doctor))
+      .send({
+        subjectId: String(analyst._id),
+        patientId: String(unrelatedPatient._id),
+        permissions: ['patient:read'],
+        reason: 'Unrelated patient access'
+      });
+
+    expect(res).to.have.status(403);
+    expect(res.body.code).to.equal('GRANTOR_NOT_RESPONSIBLE');
+
+    const PatientAccessGrant = require('../models/PatientAccessGrant');
+    const grant = await PatientAccessGrant.findOne({
+      subject: analyst._id,
+      patient: unrelatedPatient._id
+    });
+
+    expect(grant).to.equal(null);
   });
 
   it('persists the grant as a real document with its provenance intact', async () => {

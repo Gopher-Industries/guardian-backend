@@ -196,7 +196,48 @@ function evaluate(input) {
     });
   }
 
-  /* -------- 1. capability layer (role matrix) -------- */
+  /* -------- 1. patient resolution -------- */
+  const patient = input.patient;
+
+  if (!patient || !patient.id) {
+    return decision(false, REASONS.DENY_PATIENT_UNKNOWN, {
+      status: options.maskUnknownPatient ? 403 : 404,
+      message: options.maskUnknownPatient
+        ? 'You are not authorised to access this patient record'
+        : 'Patient not found'
+    });
+  }
+
+  /* -------- 2. operation-specific authorisation -------- */
+  if (input.operation === 'doctor-assignment') {
+    const heldRoles = rolesOf(subject);
+
+    // Admins may manage doctor assignments only within their organisations.
+    if (heldRoles.includes('admin')) {
+      const subjectOrganizations = (subject.organizationIds || []).map(idOf);
+      const patientOrganization = idOf(patient.organization);
+
+      if (patientOrganization && subjectOrganizations.includes(patientOrganization)) {
+        return decision(true, REASONS.ALLOW_ROLE_UNSCOPED);
+      }
+    }
+
+    // Caretakers may manage doctor assignments only for independent
+    // patients who are directly under their care.
+    if (
+      heldRoles.includes('caretaker') &&
+      !patient.organization &&
+      sameId(patient.caretaker, subject.id)
+    ) {
+      return decision(true, REASONS.ALLOW_RELATIONSHIP, {
+        relationship: 'caretaker'
+      });
+    }
+
+    return decision(false, REASONS.DENY_ORGANIZATION_MISMATCH);
+  }
+
+  /* -------- 3. capability layer (existing behaviour) -------- */
   const hasCapability = buildCapabilityMatcher(subject.capabilities);
   if (!hasCapability(permission)) {
     return decision(false, REASONS.DENY_ROLE_LACKS_CAPABILITY, {
@@ -204,8 +245,7 @@ function evaluate(input) {
     });
   }
 
-  /* -------- 2. patient and organisation scope -------- */
-  const patient = input.patient;
+  /* -------- 4. ordinary patient and organisation scope -------- */
 
   if (!patient || !patient.id) {
     return decision(false, REASONS.DENY_PATIENT_UNKNOWN, {

@@ -153,7 +153,9 @@ exports.getPrescriptionById = async (req, res) => {
     // Apply the same organisation, role and care-team restrictions
     // used by the other patient read endpoints.
     const { filter: patientAccessFilter, error } =
-      await buildVisiblePatientFilter(req.user._id);
+      await buildVisiblePatientFilter(req.user._id, {
+        allowApprovedOrganizationMembers: true
+      });
 
     if (error) {
       return res.status(error.status).json({
@@ -278,7 +280,9 @@ exports.listPrescriptionsForPatient = async (req, res) => {
 
     // Verify the caller can access this patient before returning prescriptions.
     const { filter: patientAccessFilter, error } =
-      await buildVisiblePatientFilter(req.user._id);
+      await buildVisiblePatientFilter(req.user._id, {
+        allowApprovedOrganizationMembers: true
+      });
 
     if (error) {
       return res.status(error.status).json({

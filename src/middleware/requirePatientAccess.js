@@ -79,6 +79,7 @@ function requirePatientAccess(permission, config = {}) {
         userId,
         patientId,
         permission,
+        operation: config.operation,
         context: requestContext(req)
       });
 

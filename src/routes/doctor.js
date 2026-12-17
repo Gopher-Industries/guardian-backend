@@ -6,6 +6,7 @@ const router = express.Router();
 const verifyToken = require('../middleware/verifyToken');
 const requireOrgMember = require('../middleware/requireOrgMember');
 const verifyRole = require('../middleware/verifyRole');
+const { scopePatientList } = require('../middleware/requirePatientAccess');
 const doctorController = require('../controllers/doctorController');
 const specialistReportController = require('../controllers/specialistReportController');
 
@@ -267,6 +268,7 @@ router.get(
   '/:doctorId/patients',
   verifyToken,
   verifyRole(['admin', 'caretaker', 'doctor']),
+  scopePatientList('patient:read'),
   doctorController.listPatientsByDoctor
 );
 

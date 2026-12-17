@@ -78,7 +78,14 @@ function createAccessControlService({ repository, options } = {}) {
    * Decide whether `userId` may perform `permission` on `patientId`.
    * Always returns a decision object; never throws for a plain denial.
    */
-  async function check({ userId, patientId, permission, context = {}, audit = true }) {
+  async function check({
+    userId,
+    patientId,
+    permission,
+    operation,
+    context = {},
+    audit = true
+  }) {
     const opts = await policyOptions();
     const subject = await repository.getSubject(userId);
 
@@ -109,6 +116,7 @@ function createAccessControlService({ repository, options } = {}) {
         : null,
       patient,
       permission,
+      operation,
       grants,
       options: opts
     });

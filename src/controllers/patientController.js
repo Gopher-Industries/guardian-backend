@@ -47,7 +47,14 @@ function buildNameRegex(value, { exact = false } = {}) {
 }
 
 async function buildVisiblePatientFilter(userId, options = {}) {
-  const { includeDeleted = false, search, gender, caretakerId, exactName } = options;
+  const {
+    includeDeleted = false,
+    search,
+    gender,
+    caretakerId,
+    exactName,
+    allowApprovedOrganizationMembers = false
+  } = options;
 
   const me = await User.findById(userId).populate('role', 'name');
   if (!me) {
@@ -84,7 +91,11 @@ async function buildVisiblePatientFilter(userId, options = {}) {
   }
 
   if (roleName === 'caretaker') {
-    if (me.organization && me.approvalStatus === 'approved') {
+    if (
+      me.organization &&
+      me.approvalStatus === 'approved' &&
+      !allowApprovedOrganizationMembers
+    ) {
       return {
         error: {
           status: 403,
@@ -95,7 +106,11 @@ async function buildVisiblePatientFilter(userId, options = {}) {
 
     filter.caretaker = me._id;
   } else if (roleName === 'nurse') {
-    if (me.organization && me.approvalStatus === 'approved') {
+    if (
+      me.organization &&
+      me.approvalStatus === 'approved' &&
+      !allowApprovedOrganizationMembers
+    ) {
       return {
         error: {
           status: 403,
