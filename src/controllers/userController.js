@@ -5,6 +5,7 @@ const Role = require('../models/Role');
 const normalizeName = require("../utils/normalizeName");
 const { OTP, generateOTP } = require("../models/otp");
 const { sendPasswordResetEmail, sendPinCodeVerificationEmail } = require('../utils/mailer');
+const { isValidObjectId } = require('mongoose');
 
 // Roles a person may pick when signing up on their own. Admin accounts are
 // never created through public registration.
@@ -251,6 +252,23 @@ exports.login = async (req, res) => {
       return res.status(403).json({ error: 'This account is not active. Please contact your organization admin.' });
     }
 
+    if (!user.role || !isValidObjectId(user.role)) {
+      return res.status(400).json({
+        error: 'Your account has a missing or invalid role. Please contact an administrator.'
+      });
+    }
+
+    const userRole = await Role.findOne({ _id: user.role });
+
+    if (
+      !userRole ||
+      typeof userRole.name !== 'string' ||
+      !userRole.name.trim()
+    ) {
+      return res.status(400).json({
+        error: 'Your account has a missing or invalid role. Please contact an administrator.'
+      });
+    }
     user.failedLoginAttempts = 0;
     await user.save();
 
@@ -266,8 +284,6 @@ exports.login = async (req, res) => {
     const timeDifference = currentDate.getTime() - lastChangeDate.getTime();
     const daysSinceLastChange = Math.floor(timeDifference / (1000 * 60 * 60 * 24));
     const daysRemaining = 90 - daysSinceLastChange;
-
-    const userRole = await Role.findOne({ _id: user.role });
 
     const userResponse = {
       id: user._id,
