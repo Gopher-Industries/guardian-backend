@@ -352,6 +352,80 @@ router.patch(
 /**
  * @swagger
  * /api/v1/rosters/{shiftId}:
+ *   put:
+ *     summary: Update a roster shift
+ *     description: Admin can update one or more fields of a roster shift.
+ *     tags: [Rosters]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: shiftId
+ *         required: true
+ *         schema:
+ *           type: string
+ *         example: "SHIFT-001"
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               location:
+ *                 type: string
+ *                 example: "Guardian Care Centre"
+ *               room:
+ *                 type: string
+ *                 example: "Room 14"
+ *               description:
+ *                 type: string
+ *                 example: "Afternoon patient monitoring"
+ *               generalNotes:
+ *                 type: string
+ *                 example: "Check medication before handover."
+ *               date:
+ *                 type: string
+ *                 format: date
+ *                 example: "2026-07-29"
+ *               startTime:
+ *                 type: string
+ *                 example: "12:00"
+ *               endTime:
+ *                 type: string
+ *                 example: "20:00"
+ *               clockOnTime:
+ *                 type: string
+ *                 format: date-time
+ *                 example: "2026-08-27T08:00:00.000Z"
+ *               clockOffTime:
+ *                 type: string
+ *                 format: date-time
+ *                 example: "2026-08-27T16:00:00.000Z"
+ *               assignedStaffId:
+ *                 type: string
+ *                 example: "66a774ac9054717d844f0092"
+ *     responses:
+ *       200:
+ *         description: Roster shift updated successfully
+ *       400:
+ *         description: Invalid request
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Administrator role required
+ *       404:
+ *         description: Shift or staff member not found
+ */
+router.put(
+  '/:shiftId',
+  verifyRole('admin'),
+  rosterController.updateRoster
+);
+
+/**
+ * @swagger
+ * /api/v1/rosters/{shiftId}:
  *   delete:
  *     summary: Delete a roster shift
  *     tags: [Rosters]
