@@ -724,6 +724,7 @@
           },
           "otp": {
             "type": "string",
+            "pattern": "^[0-9]{6}$",
             "example": "847291"
           }
         }
@@ -12565,8 +12566,8 @@
         "tags": [
           "Authentication"
         ],
-        "summary": "Send OTP for email verification",
-        "description": "Generates an OTP and sends it to the user's email for verification.",
+        "summary": "Request OTP for email verification",
+        "description": "OTP issuance is temporarily disabled. No OTP is generated or sent.",
         "requestBody": {
           "required": true,
           "content": {
@@ -12588,45 +12589,15 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OTP sent to your email address.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessMessage"
-                },
-                "example": {
-                  "message": "OTP sent to john.doe@guardianmonitor.com"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad request. Email is required.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Email not associated with any account",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotFoundError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error. Error processing the request.",
+          "503": {
+            "description": "OTP issuance is temporarily unavailable.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": "OTP issuance is temporarily unavailable"
                 }
               }
             }
@@ -12640,7 +12611,7 @@
           "Authentication"
         ],
         "summary": "Verify OTP",
-        "description": "Verifies the OTP sent to the user's email address.",
+        "description": "Verifies and consumes a valid six-digit OTP associated with the supplied email address. OTPs expire after five minutes.",
         "requestBody": {
           "required": true,
           "content": {
@@ -12651,11 +12622,13 @@
                 "properties": {
                   "email": {
                     "type": "string",
+                    "format": "email",
                     "example": "johndoe@example.com"
                   },
                   "otp": {
                     "type": "string",
-                    "example": 123456
+                    "pattern": "^[0-9]{6}$",
+                    "example": "123456"
                   }
                 }
               },
@@ -12675,30 +12648,20 @@
                   "$ref": "#/components/schemas/SuccessMessage"
                 },
                 "example": {
-                  "message": "Email verified successfully."
+                  "message": "OTP verified successfully"
                 }
               }
             }
           },
           "400": {
-            "description": "Bad request. Email and OTP are required or invalid/expired OTP.",
+            "description": "Missing or invalid email or OTP, or invalid or expired OTP record.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 },
                 "example": {
-                  "error": "OTP is invalid or has expired."
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "User not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotFoundError"
+                  "error": "Invalid or expired OTP"
                 }
               }
             }
