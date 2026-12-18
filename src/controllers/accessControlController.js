@@ -294,7 +294,10 @@ exports.myAuthorisedPatients = async (req, res) => {
     const svc = service(req);
     const permission = req.query.permission || 'patient:read';
     const ids = await svc.authorisedPatientIds({ userId: actorId(req), permission });
-    const patients = await svc.listPatients({ limit: 500 });
+    const patients = await svc.listPatients({
+      userId: actorId(req),
+      limit: 500
+    });
     const allowed = patients.filter((patient) => ids.includes(patient.id));
 
     res.status(200).json({ permission, total: allowed.length, patients: allowed });
@@ -355,7 +358,11 @@ exports.listUsers = async (req, res) => {
 
 exports.listPatients = async (req, res) => {
   try {
-    const patients = await service(req).listPatients({ search: req.query.search, limit: 200 });
+    const patients = await service(req).listPatients({
+      userId: actorId(req),
+      search: req.query.search,
+      limit: 200
+    });
     res.status(200).json({ total: patients.length, patients });
   } catch (error) {
     fail(res, error);

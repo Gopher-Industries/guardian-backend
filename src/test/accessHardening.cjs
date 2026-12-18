@@ -362,3 +362,34 @@ describe('hardening — malformed ids never reach the query layer', () => {
     expect(await repository.getPatient('not-an-obj-i')).to.equal(null);
   });
 });
+
+// Check that a pending caretaker cannot gain access to an organisation's patients 
+// just because their user record contains that organisation's ID
+describe('hardening — organisation approval in memory repository', () => {
+  it('excludes pending caretakers from organisation scope and related patients', async () => {
+    const world = buildWorld();
+
+    const pendingCaretaker = world.repository.addUser({
+      fullname: 'Pending Caretaker',
+      email: 'pending@guardian.test',
+      roleName: 'caretaker',
+      organization: 'org-123',
+      approvalStatus: 'pending'
+    });
+
+    world.repository.addPatient({
+      id: 'org-patient',
+      fullname: 'Organisation Patient',
+      organization: 'org-123',
+      caretaker: pendingCaretaker.id
+    });
+
+    const subject = await world.repository.getSubject(pendingCaretaker.id);
+    const relatedPatientIds = await world.repository.getRelatedPatientIds(
+      pendingCaretaker.id
+    );
+
+    expect(subject.organizationIds).to.deep.equal([]);
+    expect(relatedPatientIds).not.to.include('org-patient');
+  });
+});

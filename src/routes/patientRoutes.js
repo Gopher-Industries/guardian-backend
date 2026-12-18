@@ -6,6 +6,7 @@ const doctorController = require('../controllers/doctorController');
 const verifyToken = require('../middleware/verifyToken');
 const verifyRole = require('../middleware/verifyRole');
 const upload = require('../middleware/multer');
+const { requirePatientAccess } = require('../middleware/requirePatientAccess');
 const prescriptionController = require('../controllers/prescriptionController');
 
 /**
@@ -385,6 +386,7 @@ router.post(
   '/:patientId/assign-doctor',
   verifyToken,
   verifyRole(['admin', 'caretaker']),
+  requirePatientAccess('doctor:assign', { operation: 'doctor-assignment' }),
   doctorController.assignDoctorToPatient);
 
 // Queries 
