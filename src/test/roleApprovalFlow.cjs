@@ -5,7 +5,10 @@ const express = require('express');
 const mongoose = require('mongoose');
 const chai = require('chai');
 const chaiHttp = require('chai-http');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  connectTestDb,
+  disconnectTestDb,
+} = require('./helpers/db.cjs');
 const { seedRoles, createUser, createOrganization, authHeader } =
   require('./helpers/fixtures.cjs');
 const User = require('../models/User');
@@ -23,7 +26,6 @@ describe('Role and approval authorisation', function () {
   app.use(express.json());
   app.use('/api/v1/auth', authRouter);
 
-  let mongo;
   let admin;
   let nurse;
   let noRole;
@@ -43,8 +45,7 @@ describe('Role and approval authorisation', function () {
   const missingId = new mongoose.Types.ObjectId();
 
   before(async () => {
-    mongo = await MongoMemoryServer.create();
-    await mongoose.connect(mongo.getUri());
+    await connectTestDb();
     const roles = await seedRoles();
 
     const makeUser = (name, fields) => createUser({
@@ -111,11 +112,7 @@ describe('Role and approval authorisation', function () {
 
   after(async () => {
     if (approvalLayer) approvalLayer.handle = originalHandler;
-    try {
-      await mongoose.disconnect();
-    } finally {
-      if (mongo) await mongo.stop();
-    }
+    await disconnectTestDb();
   });
 
   async function checkRole(roles, user) {
