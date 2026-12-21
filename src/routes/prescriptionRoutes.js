@@ -8,6 +8,10 @@ const prescriptionController = require('../controllers/prescriptionController');
 const verifyToken = require('../middleware/verifyToken');
 const verifyRole = require('../middleware/verifyRole');
 
+const mongoose = require('mongoose');
+const Prescription = require('../models/Prescription');
+const { requirePatientAccess } = require('../middleware/requirePatientAccess');
+
 /**
  * @swagger
  * components:
@@ -183,6 +187,20 @@ router.post(
 router.get(
   '/:id',
   verifyToken,
+  requirePatientAccess('patient.prescription:read', {
+    patientIdFrom: async (req) => {
+      if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        return null;
+      }
+
+      const prescription = await Prescription.findById(req.params.id)
+        .select('patient')
+        .lean();
+
+      return prescription?.patient ? String(prescription.patient) : null;
+    },
+    optional: true
+  }),
   prescriptionController.getPrescriptionById
 );
 

@@ -269,7 +269,10 @@ function evaluate(input) {
     : subjectOrganizations.length === 0;
 
   if (!organizationMatches) {
-    return decision(false, REASONS.DENY_ORGANIZATION_MISMATCH);
+    return decision(false, REASONS.DENY_ORGANIZATION_MISMATCH, {
+      status: 404,
+      message: 'Patient not found'
+    });
   }
 
   /* -------- 3. unscoped roles -------- */

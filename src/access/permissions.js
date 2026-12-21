@@ -91,6 +91,7 @@ const DEFAULT_ROLE_MATRIX = {
   caretaker: [
     'patient:read',
     'patient.vitals:read',
+    'patient.prescription:read',
     'patient.careplan:read',
     'patient.log:read',
     'patient.log:write'

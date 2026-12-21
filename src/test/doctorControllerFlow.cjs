@@ -420,10 +420,6 @@ describe('doctor controller flow', function () {
       assignedDoctor: independentDoctor,
     });
 
-    const Role = require('../models/Role');
-    const doctorRole = await Role.findOne({ name: 'doctor' }).lean();
-    const storedDoctor = await User.findById(orgDoctorA._id).lean();
-
     const app = freshApp();
 
     // Admin A can assign and unassign doctors for patients in Org A.

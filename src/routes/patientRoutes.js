@@ -607,6 +607,11 @@ router.delete('/entryreport/:entryId', verifyToken, patientController.deleteEntr
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.get('/:patientId/prescriptions', verifyToken, prescriptionController.listPrescriptionsForPatient);
+router.get(
+  '/:patientId/prescriptions',
+  verifyToken,
+  requirePatientAccess('patient.prescription:read'),
+  prescriptionController.listPrescriptionsForPatient
+);
 
 module.exports = router;
