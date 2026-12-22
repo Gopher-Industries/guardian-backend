@@ -44,7 +44,8 @@ mongodb://admin:password@localhost:27018/guardian_test?authSource=admin
 | Test file | Area covered |
 |---|---|
 | `authFlow.cjs` | Auth registration/login happy paths and common failures. |
-| `authControllerFlow.cjs` | Auth controller validation, password change/reset and OTP bypass paths. |
+| `authControllerFlow.cjs` | Auth controller validation, password change/reset, disabled OTP issuance and invalid OTP rejection. |
+| `otpSecurityFlow.cjs` | OTP input validation, expiry enforcement, single-use verification, account association and concurrent verification prevention (18 regression tests). |
 | `rbacFlow.cjs` | Missing token, non-admin blocking and admin access. |
 | `patientFlow.cjs` | Core patient routes for caretaker/nurse workflows. |
 | `patientControllerFlow.cjs` | Patient controller validation, list/detail/update/delete/assignment branches. |
