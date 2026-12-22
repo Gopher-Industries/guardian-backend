@@ -26,7 +26,7 @@ const SubscriptionInvoiceSchema = new mongoose.Schema({
       message: 'amountCents must be a non-negative safe integer'
     }
   },
-  currency: { type: String, required: true, trim: true, default: 'AUD' },
+  currency: { type: String, required: true, trim: true, uppercase: true, default: 'AUD' },
   issueDate: { type: Date, required: true },
   dueDate: {
     type: Date,

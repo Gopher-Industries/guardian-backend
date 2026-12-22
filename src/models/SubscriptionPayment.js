@@ -24,7 +24,7 @@ const SubscriptionPaymentSchema = new mongoose.Schema({
       message: 'amountCents must be a positive safe integer'
     }
   },
-  currency: { type: String, required: true, trim: true, default: 'AUD' },
+  currency: { type: String, required: true, trim: true, uppercase: true, default: 'AUD' },
   paymentDate: { type: Date, required: true },
   paymentMethod: { type: String, required: true, trim: true },
   transactionReference: { type: String, required: true, trim: true },

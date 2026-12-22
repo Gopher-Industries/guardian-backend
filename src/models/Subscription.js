@@ -33,6 +33,8 @@ const SubscriptionSchema = new mongoose.Schema({
   },
   currency: {
     type: String,
+    trim: true,
+    uppercase: true,
     default: 'AUD'
   },
   status: {
