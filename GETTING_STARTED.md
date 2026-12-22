@@ -9,7 +9,7 @@ This is the complete "install and run" guide. There are two ways to run it:
 
 | Tool | Version | Why |
 | --- | --- | --- |
-| **Node.js** | 18 or newer (tested on 20/22) | runs the backend |
+| **Node.js** | v22.12.0 or later | runs the backend |
 | **npm** | 9+ (ships with Node) | installs dependencies |
 | **MongoDB** | 6+ | the database. Use Docker, a local install, or a free MongoDB Atlas cluster |
 | **Docker + Docker Compose** | optional | one-command run of app + MongoDB + Mailpit |

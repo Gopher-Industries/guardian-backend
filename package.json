@@ -8,6 +8,7 @@
     "@fastify/static": "^9.1.3",
     "@fastify/swagger": "^6.0.0",
     "@getbrevo/brevo": "^2.2.0",
+    "@js-temporal/polyfill": "0.5.1",
     "bcryptjs": "^2.4.3",
     "bullmq": "^5.81.5",
     "cors": "^2.8.6",
@@ -43,7 +44,7 @@
   "scripts": {
     "start": "nodemon src/server.js",
     "dev": "nodemon src/app.js",
-    "test": "NODE_ENV=test mocha 'src/test/**/*.cjs' --recursive --exit",
+    "test": "node scripts/run-tests.cjs",
     "test:security": "mocha src/test/registrationSecurity.test.cjs src/test/registrationController.test.cjs src/test/loginRoleSecurity.test.cjs",
     "test:coverage": "NODE_ENV=test nyc mocha 'src/test/**/*.cjs' --recursive --exit",
     "coverage:check": "NODE_ENV=test nyc --check-coverage --branches 65 --lines 79 --functions 80 --statements 77 mocha 'src/test/**/*.cjs' --recursive --exit",
@@ -69,7 +70,7 @@
     "smtp-server": "^3.13.4"
   },
   "engines": {
-    "node": ">=18.0.0",
+    "node": ">=22.12.0 <23",
     "npm": ">=9.0.0"
   }
 }
