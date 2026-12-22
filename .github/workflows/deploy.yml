@@ -16,7 +16,7 @@ jobs:
     - name: Set up Node.js
       uses: actions/setup-node@v3
       with:
-        node-version: '20' # Match your desired Node.js version
+        node-version: '22' # Match your desired Node.js version
 
     - name: Install dependencies
       run: npm install # Ensures creation of package-lock.json
