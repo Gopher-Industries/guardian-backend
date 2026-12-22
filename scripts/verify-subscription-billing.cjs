@@ -48,6 +48,21 @@ function metadata(Model, data, references, indexes) {
   });
 }
 
+for (const [Model, data] of [
+  [Subscription, subscriptionData], [Invoice, invoiceData], [Payment, paymentData]
+]) {
+  test(Model.modelName + ' normalizes currency on creation and reassignment', () => {
+    for (const currency of ['aud', 'AUD', ' aud ']) {
+      const doc = new Model({ ...data, currency });
+      assert.equal(doc.validateSync(), undefined);
+      assert.equal(doc.toObject().currency, 'AUD');
+      doc.currency = ' nZd ';
+      assert.equal(doc.validateSync(), undefined);
+      assert.equal(doc.toObject().currency, 'NZD');
+    }
+  });
+}
+
 const invalidAmounts = [undefined, null, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity, true, '100'];
 
 test('Subscription accepts zero and applies defaults and trimming', () => {
