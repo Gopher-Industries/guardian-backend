@@ -1,12 +1,17 @@
 const express = require('express');
 const router = express.Router();
+const verifyToken = require('../middleware/verifyToken');
+const verifyRole = require('../middleware/verifyRole');
 const {
   createBilling,
   getBillingById,
   getAllBillings,
   updateBilling,
-  deleteBilling
+  deleteBilling,
+  requireBillingOrganization
 } = require('../controllers/billingController');
+
+router.use(verifyToken, verifyRole('admin'), requireBillingOrganization);
 
 /**
  * @swagger
@@ -14,6 +19,8 @@ const {
  *   post:
  *     summary: Create a new billing record
  *     tags: [Billing]
+ *     security:
+ *       - bearerAuth: []
  *     requestBody:
  *       required: true
  *       content:
@@ -57,8 +64,22 @@ router.post('/', createBilling);
  * @swagger
  * /api/v1/billing:
  *   get:
- *     summary: Get all billing records
+ *     summary: List billing records in an authorised organisation
+ *     parameters:
+ *       - in: query
+ *         name: orgId
+ *         description: Organisation owned by the administrator or listing them as staff
+ *         schema:
+ *           type: string
+ *       - in: query
+ *         name: view
+ *         description: Optional minimised invoice summary for dashboard views
+ *         schema:
+ *           type: string
+ *           enum: [summary]
  *     tags: [Billing]
+ *     security:
+ *       - bearerAuth: []
  *     responses:
  *       200:
  *         description: List of billing records
@@ -73,6 +94,8 @@ router.get('/', getAllBillings);
  *   get:
  *     summary: Get a single billing record by ID
  *     tags: [Billing]
+ *     security:
+ *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: id
@@ -93,6 +116,8 @@ router.get('/:id', getBillingById);
  *   put:
  *     summary: Update a billing record by ID
  *     tags: [Billing]
+ *     security:
+ *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: id
@@ -127,6 +152,8 @@ router.put('/:id', updateBilling);
  *   delete:
  *     summary: Delete a billing record by ID
  *     tags: [Billing]
+ *     security:
+ *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: id
