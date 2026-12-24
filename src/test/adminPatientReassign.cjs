@@ -2,8 +2,11 @@ process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'gmproject';
 
 const chai = require('chai');
-const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const {
+  connectTestDb,
+  clearTestDb,
+  disconnectTestDb,
+} = require('./helpers/db.cjs');
 
 const adminPatientController = require('../controllers/adminPatientController');
 const Organization = require('../models/Organization');
@@ -12,9 +15,6 @@ const Role = require('../models/Role');
 const User = require('../models/User');
 
 const { expect } = chai;
-
-let mongoServer;
-
 function makeRes() {
   return {
     statusCode: 200,
@@ -206,25 +206,9 @@ async function buildSecondOrg(roleIds) {
 describe('admin patient reassign flow', function () {
   this.timeout(15000);
 
-  before(async () => {
-    mongoServer = await MongoMemoryServer.create();
-    await mongoose.connect(mongoServer.getUri('guardian-admin-reassign-test'), {
-      useNewUrlParser: true,
-      useUnifiedTopology: true,
-      serverSelectionTimeoutMS: 5000,
-    });
-  });
-
-  beforeEach(async () => {
-    await mongoose.connection.db.dropDatabase();
-  });
-
-  after(async () => {
-    await mongoose.disconnect();
-    if (mongoServer) {
-      await mongoServer.stop();
-    }
-  });
+  before(connectTestDb);
+  beforeEach(clearTestDb);
+  after(disconnectTestDb);
 
   it('reassigns caretaker and doctor while appending a new nurse in the same org', async () => {
     const fixture = await buildFixture();
