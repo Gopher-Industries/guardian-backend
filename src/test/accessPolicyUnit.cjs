@@ -31,7 +31,7 @@ const CAPS = {
 
 function subject(overrides = {}) {
   return Object.assign(
-    { id: 'user-analyst', roleName: 'analyst', status: 'approved', capabilities: CAPS.analyst },
+    { id: 'user-analyst', roleName: 'analyst', status: 'approved', capabilities: CAPS.analyst, organizationIds: ['org-1'] },
     overrides
   );
 }
@@ -94,7 +94,7 @@ describe('access policy — capability layer (role matrix)', () => {
 
   it('honours wildcard capabilities', () => {
     const decision = evaluate({
-      subject: subject({ id: 'user-admin', roleName: 'admin', capabilities: CAPS.admin }),
+      subject: subject({ id: 'user-admin', roleName: 'admin', capabilities: CAPS.admin, organizationIds: ['org-1'] }),
       patient: patient(),
       permission: 'patient.prescription:write'
     });
@@ -120,6 +120,113 @@ describe('access policy — capability layer (role matrix)', () => {
     expect(decision.allowed).to.equal(false);
     expect(decision.status).to.equal(401);
     expect(decision.reason).to.equal(REASONS.DENY_SUBJECT_UNKNOWN);
+  });
+});
+
+describe('access policy — doctor assignment operation', () => {
+  const operation = 'doctor-assignment';
+
+  it('allows an admin to manage doctor assignments within their organisation', () => {
+    const decision = evaluate({
+      subject: subject({
+        id: 'user-admin',
+        roleName: 'admin',
+        capabilities: CAPS.admin,
+        organizationIds: ['org-1']
+      }),
+      patient: patient({ organization: 'org-1' }),
+      permission: 'doctor:assign',
+      operation
+    });
+
+    expect(decision.allowed).to.equal(true);
+  });
+
+  it('denies an admin managing doctor assignments outside their organisation', () => {
+    const decision = evaluate({
+      subject: subject({
+        id: 'user-admin',
+        roleName: 'admin',
+        capabilities: CAPS.admin,
+        organizationIds: ['org-1']
+      }),
+      patient: patient({ organization: 'org-2' }),
+      permission: 'doctor:assign',
+      operation
+    });
+
+    expect(decision.allowed).to.equal(false);
+  });
+
+  it('allows a caretaker to manage assignments for an independent patient under their care', () => {
+    const decision = evaluate({
+      subject: subject({
+        id: 'user-caretaker',
+        roleName: 'caretaker',
+        organizationIds: []
+      }),
+      patient: patient({
+        organization: null,
+        caretaker: 'user-caretaker'
+      }),
+      permission: 'doctor:assign',
+      operation
+    });
+
+    expect(decision.allowed).to.equal(true);
+  });
+
+  it('denies a caretaker managing an independent patient under someone else’s care', () => {
+    const decision = evaluate({
+      subject: subject({
+        id: 'user-caretaker',
+        roleName: 'caretaker',
+        organizationIds: []
+      }),
+      patient: patient({
+        organization: null,
+        caretaker: 'user-other'
+      }),
+      permission: 'doctor:assign',
+      operation
+    });
+
+    expect(decision.allowed).to.equal(false);
+  });
+
+  it('denies a caretaker managing an organisation-owned patient', () => {
+    const decision = evaluate({
+      subject: subject({
+        id: 'user-caretaker',
+        roleName: 'caretaker'
+      }),
+      patient: patient({
+        organization: 'org-1',
+        caretaker: 'user-caretaker'
+      }),
+      permission: 'doctor:assign',
+      operation
+    });
+
+    expect(decision.allowed).to.equal(false);
+  });
+
+  it('does not allow an inactive admin to manage doctor assignments', () => {
+    const decision = evaluate({
+      subject: subject({
+        id: 'user-admin',
+        roleName: 'admin',
+        status: 'deactivated',
+        capabilities: CAPS.admin,
+        organizationIds: ['org-1']
+      }),
+      patient: patient({ organization: 'org-1' }),
+      permission: 'doctor:assign',
+      operation
+    });
+
+    expect(decision.allowed).to.equal(false);
+    expect(decision.reason).to.equal(REASONS.DENY_SUBJECT_INACTIVE);
   });
 });
 
@@ -329,7 +436,7 @@ describe('access policy — list scoping', () => {
     const ids = policy.filterAuthorisedPatientIds({
       now: NOW,
       options: STRICT,
-      subject: subject({ id: 'user-admin', roleName: 'admin', capabilities: CAPS.admin }),
+      subject: subject({ id: 'user-admin', roleName: 'admin', capabilities: CAPS.admin, organizationIds: ['org-1'] }),
       permission: 'patient:read',
       grants: [],
       allPatientIds: ['patient-1', 'patient-2', 'patient-9']

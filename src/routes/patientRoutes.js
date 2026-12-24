@@ -6,6 +6,7 @@ const doctorController = require('../controllers/doctorController');
 const verifyToken = require('../middleware/verifyToken');
 const verifyRole = require('../middleware/verifyRole');
 const upload = require('../middleware/multer');
+const { requirePatientAccess } = require('../middleware/requirePatientAccess');
 const prescriptionController = require('../controllers/prescriptionController');
 
 /**
@@ -385,6 +386,7 @@ router.post(
   '/:patientId/assign-doctor',
   verifyToken,
   verifyRole(['admin', 'caretaker']),
+  requirePatientAccess('doctor:assign', { operation: 'doctor-assignment' }),
   doctorController.assignDoctorToPatient);
 
 // Queries 
@@ -605,6 +607,11 @@ router.delete('/entryreport/:entryId', verifyToken, patientController.deleteEntr
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.get('/:patientId/prescriptions', verifyToken, prescriptionController.listPrescriptionsForPatient);
+router.get(
+  '/:patientId/prescriptions',
+  verifyToken,
+  requirePatientAccess('patient.prescription:read'),
+  prescriptionController.listPrescriptionsForPatient
+);
 
 module.exports = router;

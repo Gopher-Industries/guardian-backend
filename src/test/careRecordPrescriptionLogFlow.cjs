@@ -6,7 +6,13 @@ const chaiHttp = require('chai-http');
 
 const createTestApp = require('./helpers/testApp.cjs');
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
-const { createDashboardFixture, authHeader } = require('./helpers/fixtures.cjs');
+const {
+  createDashboardFixture,
+  createUser,
+  createOrganization,
+  createPatient,
+  authHeader
+} = require('./helpers/fixtures.cjs');
 const Prescription = require('../models/Prescription');
 const PatientLog = require('../models/PatientLog');
 
@@ -147,6 +153,130 @@ describe('care record, prescription and patient log flow', function () {
 
     const deleted = await Prescription.findById(prescriptionId).lean();
     expect(deleted).to.equal(null);
+  });
+
+  it('allows approved organisation nurses and caretakers to read prescriptions only for patients in their care and organisation', async () => {
+    async function createOrganisationFixture(suffix) {
+      const admin = await createUser({
+        fullname: `Admin ${suffix}`,
+        email: `admin-${suffix}@test.local`,
+        roleName: 'admin',
+        approvalStatus: 'approved',
+      });
+
+      const nurse = await createUser({
+        fullname: `Nurse ${suffix}`,
+        email: `nurse-${suffix}@test.local`,
+        roleName: 'nurse',
+        approvalStatus: 'approved',
+      });
+
+      const caretaker = await createUser({
+        fullname: `Caretaker ${suffix}`,
+        email: `caretaker-${suffix}@test.local`,
+        roleName: 'caretaker',
+        approvalStatus: 'approved',
+      });
+
+      const doctor = await createUser({
+        fullname: `Doctor ${suffix}`,
+        email: `doctor-${suffix}@test.local`,
+        roleName: 'doctor',
+        approvalStatus: 'approved',
+      });
+
+      const analyst = await createUser({
+        fullname: `Analyst ${suffix}`,
+        email: `analyst-${suffix}@test.local`,
+        roleName: 'analyst',
+        approvalStatus: 'approved',
+      });
+
+      const organization = await createOrganization({
+        name: `Organisation ${suffix}`,
+        admin,
+        members: [nurse, caretaker, doctor, analyst],
+      });
+
+      for (const user of [nurse, caretaker, doctor, analyst]) {
+        user.organization = organization._id;
+        await user.save();
+      }
+
+      const patient = await createPatient({
+        fullname: `Patient ${suffix}`,
+        caretaker,
+        assignedNurses: [nurse],
+        assignedDoctor: doctor,
+        organization: organization._id,
+      });
+
+      const prescription = await Prescription.create({
+        patient: patient._id,
+        prescriber: doctor._id,
+        items: [{
+          medicationName: 'Amoxicillin',
+          dose: '500 mg',
+          frequency: 'twice daily',
+          durationDays: 7,
+        }],
+        notes: `Prescription for ${suffix}`,
+      });
+
+      return { nurse, caretaker, analyst, patient, prescription };
+    }
+
+    const organisationA = await createOrganisationFixture('A');
+    const organisationB = await createOrganisationFixture('B');
+
+    // Same-organisation analyst has patient:read but not patient.prescription:read.
+    const analystListRes = await chai
+      .request(app)
+      .get(`/api/v1/patients/${organisationA.patient._id}/prescriptions`)
+      .set('Authorization', authHeader(organisationA.analyst));
+
+    expect(analystListRes).to.have.status(403);
+    expect(analystListRes.body.permission).to.equal('patient.prescription:read');
+
+    const analystGetRes = await chai
+      .request(app)
+      .get(`/api/v1/prescriptions/${organisationA.prescription._id}`)
+      .set('Authorization', authHeader(organisationA.analyst));
+
+    expect(analystGetRes).to.have.status(403);
+    expect(analystGetRes.body.permission).to.equal('patient.prescription:read');
+
+    for (const user of [organisationA.nurse, organisationA.caretaker]) {
+      const listRes = await chai
+        .request(app)
+        .get(`/api/v1/patients/${organisationA.patient._id}/prescriptions`)
+        .set('Authorization', authHeader(user));
+
+      expect(listRes).to.have.status(200);
+      expect(listRes.body.pagination.total).to.equal(1);
+
+      const getRes = await chai
+        .request(app)
+        .get(`/api/v1/prescriptions/${organisationA.prescription._id}`)
+        .set('Authorization', authHeader(user));
+
+      expect(getRes).to.have.status(200);
+      expect(getRes.body._id).to.equal(String(organisationA.prescription._id));
+
+      const crossOrganisationListRes = await chai
+        .request(app)
+        .get(`/api/v1/patients/${organisationB.patient._id}/prescriptions`)
+        .set('Authorization', authHeader(user));
+
+      expect(crossOrganisationListRes).to.have.status(404);
+
+      const crossOrganisationGetRes = await chai
+        .request(app)
+        .get(`/api/v1/prescriptions/${organisationB.prescription._id}`)
+        .set('Authorization', authHeader(user));
+
+      expect(crossOrganisationGetRes).to.have.status(404);
+    }
   });
 
   it('creates, lists and deletes patient logs', async () => {

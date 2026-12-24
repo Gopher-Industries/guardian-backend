@@ -67,7 +67,9 @@ function requirePatientAccess(permission, config = {}) {
         return res.status(401).json({ message: 'Access denied. No authenticated user.' });
       }
 
-      const patientId = config.patientIdFrom ? config.patientIdFrom(req) : defaultPatientIdFrom(req, sources);
+      const patientId = config.patientIdFrom
+        ? await config.patientIdFrom(req)
+        : defaultPatientIdFrom(req, sources);
 
       if (!patientId) {
         if (config.optional) return next();
@@ -79,6 +81,7 @@ function requirePatientAccess(permission, config = {}) {
         userId,
         patientId,
         permission,
+        operation: config.operation,
         context: requestContext(req)
       });
 
