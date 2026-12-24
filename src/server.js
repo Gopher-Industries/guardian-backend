@@ -214,6 +214,7 @@ app.use('/api/v1/vitals', vitalRoutes);
 app.use('/api/v1/add-medication', meds2Routes);
 app.use('/api/v1/management-plans', managementPlanRoutes);
 app.use('/api/v1/billing', billingRoutes);
+app.use('/api/v1/subscriptions', require('./routes/subscriptionRoutes'));
 app.use('/api/v1/appointment-reminders', appointmentReminderRoutes);
 app.use('/api/v1/referral', referralRoutes);
 app.use('/api/v1/rosters', rosterRoutes);
