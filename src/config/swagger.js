@@ -24,7 +24,7 @@ const swaggerOptions = {
     },
     servers: [
       {
-        url: process.env.BASE_URL || 'http://localhost:3000',
+        url: process.env.BASE_URL || '/',
         description: 'Current server'
       },
       { url: 'https://guardian-backend-xi.vercel.app', description: 'Production (Vercel)' }
