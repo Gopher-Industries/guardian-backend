@@ -1,6 +1,6 @@
 # Guardian — offline test walkthrough
 
-**Author:** Graeme Thomas  
+**Author:** Graeme Thomas
 **Module:** `guardian-access-control` v1.1.0
 
 Everything below runs with **no MongoDB and no internet**. The only step that
@@ -26,7 +26,7 @@ path in the package is new.
 Check Node and that dependencies are present:
 
 ```bash
-node -v                 # v18 or newer
+node -v                 # v22.12.0 or newer
 ls node_modules/express # if this fails, run: npm install   (needs network, once)
 ```
 
@@ -89,17 +89,17 @@ npx mocha src/test/accessControlApiFlow.cjs --exit
 
 What it is actually asserting, grouped:
 
-| Group | Proves |
-| --- | --- |
-| authentication gate | no token → 401, malformed header → 401, wrong-secret token → 400 |
-| capable user, no authorisation | analyst holding `patient:read` is **denied**; their patient list is empty; a nonexistent patient returns a byte-identical 403 |
-| a doctor authorises one patient | analyst reaches **exactly** that patient; list scopes to one; `patient:read` does not open prescriptions; over-broad grants are trimmed to the role ceiling |
-| who may authorise | nurse cannot grant; a doctor cannot grant on a patient who is not theirs; an admin can; nurse cannot even read the register |
-| revocation | revoke → `DENY_GRANT_REVOKED`; expiry → `DENY_GRANT_EXPIRED` with nobody touching it |
-| break glass | works, is capped at the configured window, refused without justification, refused to roles lacking the capability |
-| audit trail | denial + grant + subsequent allow all recorded; log unreadable without `access.audit:read`; "who can see this patient" answers |
-| simulator and matrix | explains a denial without performing it; a matrix edit changes the outcome on the next request |
-| relaxed mode | assigned nurse reaches her own patient with no grant; still blocked elsewhere |
+| Group                           | Proves                                                                                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| authentication gate             | no token → 401, malformed header → 401, wrong-secret token → 400                                                                                                |
+| capable user, no authorisation  | analyst holding`patient:read` is **denied**; their patient list is empty; a nonexistent patient returns a byte-identical 403                               |
+| a doctor authorises one patient | analyst reaches**exactly** that patient; list scopes to one; `patient:read` does not open prescriptions; over-broad grants are trimmed to the role ceiling |
+| who may authorise               | nurse cannot grant; a doctor cannot grant on a patient who is not theirs; an admin can; nurse cannot even read the register                                        |
+| revocation                      | revoke →`DENY_GRANT_REVOKED`; expiry → `DENY_GRANT_EXPIRED` with nobody touching it                                                                          |
+| break glass                     | works, is capped at the configured window, refused without justification, refused to roles lacking the capability                                                  |
+| audit trail                     | denial + grant + subsequent allow all recorded; log unreadable without`access.audit:read`; "who can see this patient" answers                                    |
+| simulator and matrix            | explains a denial without performing it; a matrix edit changes the outcome on the next request                                                                     |
+| relaxed mode                    | assigned nurse reaches her own patient with no grant; still blocked elsewhere                                                                                      |
 
 ---
 
@@ -113,19 +113,18 @@ npx mocha src/test/accessRbacFlow.cjs --exit
 
 **Expected:** `35 passing`.
 
-| Group | Proves |
-| --- | --- |
-| resolver — inheritance | expands transitively; reports a missing parent instead of throwing; **breaks** a cycle at read time and **refuses** one at write time |
-| resolver — multi-role union | capabilities are the union; one unscoped role makes the user unscoped; adding a role never subtracts |
-| role lifecycle | create, clone, duplicate 409, invalid name 400, unknown permission 400, cycle 422 |
-| deletion guards | system role 422; role with descendants 409; role still held 409 unless `?force=true` |
-| escalation guards | a role administrator who is **not** unscoped cannot mint an unscoped role, mark one unscoped, or assign one |
-| multi-role membership | a second role widens capabilities immediately; primary role untouched; expired and future-dated assignments do not apply; removal takes the capability back |
+| Group                        | Proves                                                                                                                                                      |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| resolver — inheritance      | expands transitively; reports a missing parent instead of throwing;**breaks** a cycle at read time and **refuses** one at write time            |
+| resolver — multi-role union | capabilities are the union; one unscoped role makes the user unscoped; adding a role never subtracts                                                        |
+| role lifecycle               | create, clone, duplicate 409, invalid name 400, unknown permission 400, cycle 422                                                                           |
+| deletion guards              | system role 422; role with descendants 409; role still held 409 unless`?force=true`                                                                       |
+| escalation guards            | a role administrator who is**not** unscoped cannot mint an unscoped role, mark one unscoped, or assign one                                            |
+| multi-role membership        | a second role widens capabilities immediately; primary role untouched; expired and future-dated assignments do not apply; removal takes the capability back |
 
 ### Try breaking it
 
-In `src/access/accessControlService.js`, comment out the `patch.unscoped === true
-&& !actor.unscoped` check in `validateRolePatch`. Re-run. Three escalation tests
+In `src/access/accessControlService.js`, comment out the `patch.unscoped === true && !actor.unscoped` check in `validateRolePatch`. Re-run. Three escalation tests
 should fail — those three guards close three separate routes to the same
 outcome, which is why they are tested separately.
 
@@ -371,14 +370,14 @@ To *execute* requests, leave `offlineServer.cjs` running on port 3000, then:
 
 A good sequence:
 
-| Endpoint | Try |
-| --- | --- |
-| `GET /api/v1/access/permissions` | the catalogue and every reason code |
-| `GET /api/v1/access/users` and `/patients` | copy real ids for the calls below |
-| `POST /api/v1/access/grants` | issue one; watch `droppedByRoleCeiling` |
-| `GET /api/v1/access/demo/patients/{patientId}/record` | swap to the analyst token: 403 before, 200 after |
-| `POST /api/v1/access/break-glass` | authorize as the nurse; try `reason: "urgent"` first and watch it refuse the short justification |
-| `GET /api/v1/access/audit` | admin token; the whole session is in here |
+| Endpoint                                                | Try                                                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/access/permissions`                      | the catalogue and every reason code                                                               |
+| `GET /api/v1/access/users` and `/patients`          | copy real ids for the calls below                                                                 |
+| `POST /api/v1/access/grants`                          | issue one; watch`droppedByRoleCeiling`                                                          |
+| `GET /api/v1/access/demo/patients/{patientId}/record` | swap to the analyst token: 403 before, 200 after                                                  |
+| `POST /api/v1/access/break-glass`                     | authorize as the nurse; try`reason: "urgent"` first and watch it refuse the short justification |
+| `GET /api/v1/access/audit`                            | admin token; the whole session is in here                                                         |
 
 Note the demo endpoints are only mounted when `NODE_ENV=test` or
 `ACCESS_DEMO_ROUTES=true`. The offline server sets the latter for you.
@@ -464,16 +463,16 @@ same contract the in-memory one does — real documents, real indexes, real
 
 ## Quick reference
 
-| What | Command | Expected | Needs |
-| --- | --- | --- | --- |
-| Decision table | `npx mocha src/test/accessPolicyUnit.cjs --exit` | 23 passing | nothing |
-| HTTP surface | `npx mocha src/test/accessControlApiFlow.cjs --exit` | 32 passing | nothing |
-| RBAC | `npx mocha src/test/accessRbacFlow.cjs --exit` | 35 passing | nothing |
-| Hardening | `npx mocha src/test/accessHardening.cjs --exit` | 17 passing | nothing |
-| Everything | `npx mocha 'src/test/access*.cjs' --exit` | 107 passing, 6 pending | nothing |
-| Narrative demo | `node src/test/harness/proveConcept.cjs` | exit 0 | nothing |
-| Console + Swagger | `node src/test/harness/offlineServer.cjs` | listens on :3000 | nothing |
-| Mongo contract | `npx mocha src/test/accessControlMongoFlow.cjs --exit` | 6 passing | MongoDB |
+| What              | Command                                                  | Expected               | Needs   |
+| ----------------- | -------------------------------------------------------- | ---------------------- | ------- |
+| Decision table    | `npx mocha src/test/accessPolicyUnit.cjs --exit`       | 23 passing             | nothing |
+| HTTP surface      | `npx mocha src/test/accessControlApiFlow.cjs --exit`   | 32 passing             | nothing |
+| RBAC              | `npx mocha src/test/accessRbacFlow.cjs --exit`         | 35 passing             | nothing |
+| Hardening         | `npx mocha src/test/accessHardening.cjs --exit`        | 17 passing             | nothing |
+| Everything        | `npx mocha 'src/test/access*.cjs' --exit`              | 107 passing, 6 pending | nothing |
+| Narrative demo    | `node src/test/harness/proveConcept.cjs`               | exit 0                 | nothing |
+| Console + Swagger | `node src/test/harness/offlineServer.cjs`              | listens on :3000       | nothing |
+| Mongo contract    | `npx mocha src/test/accessControlMongoFlow.cjs --exit` | 6 passing              | MongoDB |
 
 Add to `package.json` if it helps:
 
@@ -487,12 +486,12 @@ Add to `package.json` if it helps:
 
 ## If something fails
 
-| Symptom | Cause |
-| --- | --- |
-| `Cannot find module 'chai'` | dev dependencies missing — `npm install` (needs network once) |
-| `6 pending` on the Mongo suite | correct offline; it skipped itself deliberately |
-| `EADDRINUSE :3000` | `PORT=3300 node src/test/harness/offlineServer.cjs`, and change the base URL on the console's Connect tab |
-| Swagger **Try it out** fails with a network error | the offline server is not running, or it is on a different port than the spec's `servers` URL — edit the base URL or restart on 3000 |
-| curl returns `HTTP 000` | a proxy is intercepting localhost; add `--noproxy '*'` |
-| Console shows **read only (403)** | working as intended — you are signed in as someone without `access.grant:manage` |
-| Demo endpoints 404 | `ACCESS_DEMO_ROUTES=true` is not set; the offline server sets it automatically |
+| Symptom                                                | Cause                                                                                                                                  |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `Cannot find module 'chai'`                          | dev dependencies missing —`npm install` (needs network once)                                                                        |
+| `6 pending` on the Mongo suite                       | correct offline; it skipped itself deliberately                                                                                        |
+| `EADDRINUSE :3000`                                   | `PORT=3300 node src/test/harness/offlineServer.cjs`, and change the base URL on the console's Connect tab                            |
+| Swagger**Try it out** fails with a network error | the offline server is not running, or it is on a different port than the spec's`servers` URL — edit the base URL or restart on 3000 |
+| curl returns`HTTP 000`                               | a proxy is intercepting localhost; add`--noproxy '*'`                                                                                |
+| Console shows**read only (403)**                 | working as intended — you are signed in as someone without`access.grant:manage`                                                     |
+| Demo endpoints 404                                     | `ACCESS_DEMO_ROUTES=true` is not set; the offline server sets it automatically                                                       |

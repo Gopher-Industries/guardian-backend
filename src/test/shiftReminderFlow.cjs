@@ -4,20 +4,20 @@ const Roster = require('../models/Roster');
 const emailService = require('../services/emailService');
 const { checkShiftReminders } = require('../services/shiftReminderService');
 const { updateRoster } = require('../controllers/rosterController');
+const { Temporal } = require('@js-temporal/polyfill');
 
 function upcomingShift() {
-  const startsAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  const twoDigits = value => String(value).padStart(2, '0');
+  const startsAt = Temporal.Now.instant()
+    .add({ hours: 24 })
+    .toZonedDateTimeISO('Australia/Melbourne');
+  const date = startsAt.toPlainDate().toString();
+  const startTime = startsAt.toPlainTime().toString({ smallestUnit: 'minute' });
 
   return {
     _id: new Roster()._id,
     shiftId: 'SHIFT-REMINDER-TEST',
-    date: [
-      startsAt.getFullYear(),
-      twoDigits(startsAt.getMonth() + 1),
-      twoDigits(startsAt.getDate())
-    ].join('-'),
-    startTime: `${twoDigits(startsAt.getHours())}:${twoDigits(startsAt.getMinutes())}`,
+    date,
+    startTime,
     endTime: '23:59',
     location: 'Guardian Care Centre',
     assignedStaff: { email: 'staff@example.test', fullname: 'Test Staff' },
@@ -99,6 +99,36 @@ describe('Shift reminder sending', function () {
 
     assert.equal(send.mock.callCount(), 1);
     assert.equal(saveReminder.mock.callCount(), 1);
+  });
+
+  it('uses the Melbourne time zone at the 48-hour boundary', async function () {
+    const previousZone = process.env.ROSTER_TIMEZONE;
+    process.env.ROSTER_TIMEZONE = 'Australia/Melbourne';
+
+    try {
+      mock.method(Date, 'now', () => Date.parse('2026-12-15T00:00:00Z'));
+      const send = mock.method(emailService, 'sendTemplatedEmail',
+        async () => ({ status: 'sent' }));
+
+      shift.date = '2026-12-17';
+      shift.startTime = '11:01';
+      await checkShiftReminders();
+      assert.equal(send.mock.callCount(), 0);
+
+      shift.startTime = '11:00';
+      await checkShiftReminders();
+      assert.equal(send.mock.callCount(), 1);
+
+      const [, data] = send.mock.calls[0].arguments;
+      assert.equal(data.shiftStart, '2026-12-17T00:00:00Z');
+      assert.equal(data.shiftTimeZone, 'Australia/Melbourne');
+    } finally {
+      if (previousZone === undefined) {
+        delete process.env.ROSTER_TIMEZONE;
+      } else {
+        process.env.ROSTER_TIMEZONE = previousZone;
+      }
+    }
   });
 });
 

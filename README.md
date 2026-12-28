@@ -1,5 +1,3 @@
-
-
 ```markdown
 # Guardian System Management API
 
@@ -10,7 +8,7 @@ These instructions will help you get a copy of the project up and running on you
 
 ### Prerequisites
 
-- Node.js (v14 or later recommended)
+- Node.js (v22.12.0 or later recommended)
 - Docker and Docker Compose
 - MongoDB (Local or Remote Instance)
 - Postman (For API Testing)
@@ -20,36 +18,42 @@ These instructions will help you get a copy of the project up and running on you
 1. Clone the repository to your local machine:
    ```bash
    git clone https://github.com/Gopher-Industries/guardian-backend.git
-   ```
+```
 
 2. Navigate into the project directory:
+
    ```bash
    cd guardian-backend
    ```
-
 3. Set up environment variables by creating a `.env` file in the project root, or simply rename the `.env.sample` file and remove the `.sample` extension and skip this step:
+
    ```bash
    touch .env
    ```
+
    Add the following environment variables to the `.env` file:
+
    ```plaintext
    BASE_URI=http://localhost:3000
+   ```
+
 MONGODB_URI=mongodb+srv://admin:admin123@samstest.ijg607t.mongodb.net/guardian
 PORT=3000
 NODE_ENV=development
 JWT_SECRET=password
-   ```
+
+```
 
 4. You might need to install the `dotenv` package:
    ```bash
    npm install dotenv
-   ```
+```
 
 5. Start the application with Docker:
+
    ```bash
    docker-compose up --build
    ```
-
 6. The API will be available at `http://localhost:3000`.
 
 ### Project Structure
@@ -127,6 +131,7 @@ To test the API, use Postman or similar API testing tools.
 - `JWT_SECRET`: The secret key used to sign JWT tokens.
 
 ### Security Features
+
 Rate Limiter:
 
 Protects the API by limiting the number of requests per IP address within a given time window.
@@ -145,7 +150,6 @@ Blocks requests from script-based tools such as curl, wget, or custom scripts by
 - **JWT** - JSON Web Token for secure authentication
 - **Docker** - Containerization for the application
 
-
 ```
 
 ### Summary of Updates:
@@ -154,3 +158,4 @@ Blocks requests from script-based tools such as curl, wget, or custom scripts by
 - **Updated Project Structure**: Included the new `auth.js` route and the integration of JWT in the `user.js`, `wifiCSI.js`, `activityRecognition.js`, and `alerts.js` routes.
 - **Detailed API Endpoints**: Provided information on how to use the authentication endpoints and access protected routes.
 - **Environment Variables**: Added the `JWT_SECRET` key to the list of environment variables.
+```

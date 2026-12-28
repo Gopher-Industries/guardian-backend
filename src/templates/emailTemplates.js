@@ -929,8 +929,9 @@ const TEMPLATES = {
       field('rosterUrl', 'Roster URL', { type: 'url', sample: '' })
     ],
     build(data, config) {
-      const start = whenText(data.shiftStart, config);
-      const end = data.shiftEnd ? whenText(data.shiftEnd, config) : '';
+      const timeZone = data.shiftTimeZone || config.timezone;
+      const start = whenText(data.shiftStart, config, { timeZone });
+      const end = data.shiftEnd ? whenText(data.shiftEnd, config, { timeZone }) : '';
       return {
         subject: `Shift reminder: ${start}`,
         preheader: 'You have an upcoming shift.',
