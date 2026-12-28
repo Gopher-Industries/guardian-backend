@@ -1,5 +1,5 @@
 BASE_URL=http://localhost:3000
-MONGODB_URI=mongodb+srv://admin:admin123@samstest.ijg607t.mongodb.net/guardian
+MONGODB_URI=mongodb://admin:password@127.0.0.1:27018/guardian?authSource=admin&replicaSet=rs0&directConnection=true
 PORT=3000
 NODE_ENV=development
 JWT_SECRET=password
