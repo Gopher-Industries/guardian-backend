@@ -6,7 +6,7 @@ const chaiHttp = require('chai-http');
 const mongoose = require('mongoose');
 
 const createTestApp = require('./helpers/testApp.cjs');
-const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/db.cjs');
+const { MongoMemoryReplSet } = require('mongodb-memory-server');
 const { seedRoles, createUser, createOrganization, authHeader } = require('./helpers/fixtures.cjs');
 const User = require('../models/User');
 
@@ -22,10 +22,24 @@ const PENDING_ADMIN_ID = '64b7f0a1c2d3e4f5a6b7c8d9';
 
 describe('user approval: self-approval and inactive accounts', function () {
   this.timeout(15000);
+  let mongo;
 
-  before(connectTestDb);
-  beforeEach(clearTestDb);
-  after(disconnectTestDb);
+  before(async () => {
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+    await mongoose.connect(mongo.getUri());
+  });
+
+  beforeEach(async () => {
+    await mongoose.connection.db.dropDatabase();
+  });
+
+  after(async () => {
+    try {
+      await mongoose.disconnect();
+    } finally {
+      if (mongo) await mongo.stop();
+    }
+  });
 
   async function setup() {
     const roles = await seedRoles();

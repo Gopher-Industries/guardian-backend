@@ -4,20 +4,20 @@ const Roster = require('../models/Roster');
 const emailService = require('../services/emailService');
 const { checkShiftReminders } = require('../services/shiftReminderService');
 const { updateRoster } = require('../controllers/rosterController');
+const { Temporal } = require('@js-temporal/polyfill');
 
 function upcomingShift() {
-  const startsAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  const twoDigits = value => String(value).padStart(2, '0');
+  const startsAt = Temporal.Now.instant()
+    .add({ hours: 24 })
+    .toZonedDateTimeISO('Australia/Melbourne');
+  const date = startsAt.toPlainDate().toString();
+  const startTime = startsAt.toPlainTime().toString({ smallestUnit: 'minute' });
 
   return {
     _id: new Roster()._id,
     shiftId: 'SHIFT-REMINDER-TEST',
-    date: [
-      startsAt.getFullYear(),
-      twoDigits(startsAt.getMonth() + 1),
-      twoDigits(startsAt.getDate())
-    ].join('-'),
-    startTime: `${twoDigits(startsAt.getHours())}:${twoDigits(startsAt.getMinutes())}`,
+    date,
+    startTime,
     endTime: '23:59',
     location: 'Guardian Care Centre',
     assignedStaff: { email: 'staff@example.test', fullname: 'Test Staff' },
@@ -100,6 +100,81 @@ describe('Shift reminder sending', function () {
     assert.equal(send.mock.callCount(), 1);
     assert.equal(saveReminder.mock.callCount(), 1);
   });
+
+  it('uses the Melbourne time zone at the 48-hour boundary', async function () {
+    const previousZone = process.env.ROSTER_TIMEZONE;
+    process.env.ROSTER_TIMEZONE = 'Australia/Melbourne';
+
+    try {
+      mock.method(Date, 'now', () => Date.parse('2026-12-15T00:00:00Z'));
+      const send = mock.method(emailService, 'sendTemplatedEmail',
+        async () => ({ status: 'sent' }));
+
+      shift.date = '2026-12-17';
+      shift.startTime = '11:01';
+      await checkShiftReminders();
+      assert.equal(send.mock.callCount(), 0);
+
+      shift.startTime = '11:00';
+      await checkShiftReminders();
+      assert.equal(send.mock.callCount(), 1);
+
+      const [, data] = send.mock.calls[0].arguments;
+      assert.equal(data.shiftStart, '2026-12-17T00:00:00Z');
+      assert.equal(data.shiftTimeZone, 'Australia/Melbourne');
+    } finally {
+      if (previousZone === undefined) {
+        delete process.env.ROSTER_TIMEZONE;
+      } else {
+        process.env.ROSTER_TIMEZONE = previousZone;
+      }
+    }
+  });
+  for (const scenario of [
+    {
+      name: 'handles repeated Melbourne start time',
+      date: '2027-04-04', startTime: '02:30', endTime: '04:00',
+      now: '2027-04-03T00:00:00Z',
+      start: '2027-04-03T15:30:00Z', end: '2027-04-03T18:00:00Z'
+    },
+    {
+      name: 'handles repeated Melbourne end time',
+      date: '2027-04-04', startTime: '01:00', endTime: '02:30',
+      now: '2027-04-03T00:00:00Z',
+      start: '2027-04-03T14:00:00Z', end: '2027-04-03T15:30:00Z'
+    },
+    {
+      name: 'handles skipped Melbourne start time',
+      date: '2027-10-03', startTime: '02:30', endTime: '04:00',
+      now: '2027-10-02T00:00:00Z',
+      start: '2027-10-02T16:30:00Z', end: '2027-10-02T17:00:00Z'
+    }
+  ]) {
+    it(scenario.name, async function () {
+      const previousZone = process.env.ROSTER_TIMEZONE;
+      process.env.ROSTER_TIMEZONE = 'Australia/Melbourne';
+      try {
+        mock.method(Date, 'now', () => Date.parse(scenario.now));
+        Object.assign(shift, {
+          date: scenario.date,
+          startTime: scenario.startTime,
+          endTime: scenario.endTime
+        });
+        const send = mock.method(emailService, 'sendTemplatedEmail',
+          async () => ({ status: 'sent' }));
+        await checkShiftReminders();
+        assert.equal(send.mock.callCount(), 1);
+        const [, data] = send.mock.calls[0].arguments;
+        assert.equal(data.shiftStart, scenario.start);
+        assert.equal(data.shiftEnd, scenario.end);
+        assert.equal(data.shiftTimeZone, 'Australia/Melbourne');
+        assert.equal(saveReminder.mock.callCount(), 1);
+      } finally {
+        if (previousZone === undefined) delete process.env.ROSTER_TIMEZONE;
+        else process.env.ROSTER_TIMEZONE = previousZone;
+      }
+    });
+  }
 });
 
 describe('Roster editing and reminder state', function () {

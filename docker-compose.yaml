@@ -17,6 +17,8 @@ services:
       - SMTP_PORT=1025
       - SMTP_SECURE=false
       - SMTP_IGNORE_TLS=true
+      - MONGODB_URI=mongodb://admin:password@mongo:27017/guardian?authSource=admin&replicaSet=rs0
+      - ROSTER_TIMEZONE=Australia/Melbourne
     ports:
       - "3000:3000"
     volumes:
@@ -25,9 +27,12 @@ services:
       # otherwise hide /usr/src/app/node_modules built during `docker build`.
       - /usr/src/app/node_modules
     depends_on:
-      - mongo
-      - mailpit
-      - redis
+      mongo:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+      redis:
+        condition: service_started
 
   email-worker:
     container_name: guardian-email-worker
@@ -47,17 +52,23 @@ services:
       - SMTP_PORT=1025
       - SMTP_SECURE=false
       - SMTP_IGNORE_TLS=true
+      - MONGODB_URI=mongodb://admin:password@mongo:27017/guardian?authSource=admin&replicaSet=rs0
+      - ROSTER_TIMEZONE=Australia/Melbourne
     volumes:
       - .:/usr/src/app
       - /usr/src/app/node_modules
     depends_on:
-      - mongo
-      - mailpit
-      - redis
+      mongo:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+      redis:
+        condition: service_started
 
   mongo:
     image: mongo
     container_name: guardian-backend_management_mongo
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--keyFile", "/keys/keyfile"]
     ports:
       - "27018:27017"
     environment:
@@ -66,7 +77,23 @@ services:
       - MONGO_INITDB_DATABASE=guardian
     volumes:
       - mongo_data:/data/db
+      - mongo_keyfile:/keys:ro
       - ./mongo-init:/docker-entrypoint-initdb.d
+
+    depends_on:
+      mongo-keyfile:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --host 127.0.0.1
+          -u admin -p password --authenticationDatabase admin
+          --eval 'try { rs.status(); } catch (e) { if (e.code === 94) { rs.initiate({_id:"rs0",members:[{_id:0,host:"mongo:27017"}]}); } else { throw e; } } if (!db.hello().isWritablePrimary) { quit(1); }'
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
 
   # Local mail catcher. Every email the backend sends with EMAIL_PROVIDER=smtp
   # and SMTP_HOST=mailpit lands in the browsable inbox at http://localhost:8025.
@@ -90,7 +117,23 @@ services:
     command: redis-server --appendonly yes
     volumes:
       - redis_data:/data
+      
+  mongo-keyfile:
+    image: mongo
+    user: "0:0"
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -e
+        if [ ! -s /keys/keyfile ]; then
+          head -c 756 /dev/urandom | base64 > /keys/keyfile
+        fi
+        chown 999:999 /keys/keyfile
+        chmod 400 /keys/keyfile
+    volumes:
+      - mongo_keyfile:/keys
 
 volumes:
   mongo_data:
   redis_data:
+  mongo_keyfile:
