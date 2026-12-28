@@ -111,7 +111,11 @@ describe('Role and approval authorisation', function () {
 
   after(async () => {
     if (approvalLayer) approvalLayer.handle = originalHandler;
-    await disconnectTestDb();
+    try {
+      await mongoose.disconnect();
+    } finally {
+      if (mongo) await mongo.stop();
+    }
   });
 
   async function checkRole(roles, user) {

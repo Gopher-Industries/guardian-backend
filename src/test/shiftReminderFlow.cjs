@@ -130,6 +130,51 @@ describe('Shift reminder sending', function () {
       }
     }
   });
+  for (const scenario of [
+    {
+      name: 'handles repeated Melbourne start time',
+      date: '2027-04-04', startTime: '02:30', endTime: '04:00',
+      now: '2027-04-03T00:00:00Z',
+      start: '2027-04-03T15:30:00Z', end: '2027-04-03T18:00:00Z'
+    },
+    {
+      name: 'handles repeated Melbourne end time',
+      date: '2027-04-04', startTime: '01:00', endTime: '02:30',
+      now: '2027-04-03T00:00:00Z',
+      start: '2027-04-03T14:00:00Z', end: '2027-04-03T15:30:00Z'
+    },
+    {
+      name: 'handles skipped Melbourne start time',
+      date: '2027-10-03', startTime: '02:30', endTime: '04:00',
+      now: '2027-10-02T00:00:00Z',
+      start: '2027-10-02T16:30:00Z', end: '2027-10-02T17:00:00Z'
+    }
+  ]) {
+    it(scenario.name, async function () {
+      const previousZone = process.env.ROSTER_TIMEZONE;
+      process.env.ROSTER_TIMEZONE = 'Australia/Melbourne';
+      try {
+        mock.method(Date, 'now', () => Date.parse(scenario.now));
+        Object.assign(shift, {
+          date: scenario.date,
+          startTime: scenario.startTime,
+          endTime: scenario.endTime
+        });
+        const send = mock.method(emailService, 'sendTemplatedEmail',
+          async () => ({ status: 'sent' }));
+        await checkShiftReminders();
+        assert.equal(send.mock.callCount(), 1);
+        const [, data] = send.mock.calls[0].arguments;
+        assert.equal(data.shiftStart, scenario.start);
+        assert.equal(data.shiftEnd, scenario.end);
+        assert.equal(data.shiftTimeZone, 'Australia/Melbourne');
+        assert.equal(saveReminder.mock.callCount(), 1);
+      } finally {
+        if (previousZone === undefined) delete process.env.ROSTER_TIMEZONE;
+        else process.env.ROSTER_TIMEZONE = previousZone;
+      }
+    });
+  }
 });
 
 describe('Roster editing and reminder state', function () {

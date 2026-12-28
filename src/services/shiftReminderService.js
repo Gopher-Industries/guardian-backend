@@ -8,7 +8,7 @@ let checkInProgress = false;
 
 function shiftInstant(date, time, timeZone) {
   return Temporal.PlainDateTime.from(date + 'T' + time)
-    .toZonedDateTime(timeZone, { disambiguation: 'reject' })
+    .toZonedDateTime(timeZone, { disambiguation: 'compatible' })
     .toInstant();
 }
 
