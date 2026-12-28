@@ -94,6 +94,19 @@ async function findAdminOrg(arg1, arg2) {
   throw e;
 }
 
+// IDs of every active org this admin created or is on the staff list of.
+// With orgId, only that org, and only if the admin belongs to it.
+async function listAdminOrgIds(adminUserId, orgId) {
+  const filter = {
+    active: { $ne: false },
+    $or: [{ createdBy: adminUserId }, { staff: adminUserId }],
+  };
+  if (orgId) filter._id = orgId;
+
+  const orgs = await Organization.find(filter).select('_id').lean();
+  return orgs.map((org) => org._id);
+}
+
 /* ----------------------------- Org assertions ----------------------------- */
 
 // check if user belongs to org
@@ -250,6 +263,7 @@ async function addLinkedCaretakerToOrg(orgArg, caretakerArg, approvedBy) {
 module.exports = {
   resolveAdminOrg,
   findAdminOrg,
+  listAdminOrgIds,
   assertSameOrg,
   isUserInOrg,
   linkCaretakerToOrgIfFreelance,

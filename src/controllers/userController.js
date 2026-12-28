@@ -6,6 +6,7 @@ const normalizeName = require("../utils/normalizeName");
 const { OTP, generateOTP } = require("../models/otp");
 const { sendPasswordResetEmail, sendPinCodeVerificationEmail } = require('../utils/mailer');
 const Organization = require('../models/Organization');
+const { isValidObjectId } = require('mongoose');
 
 // Roles a person may pick when signing up on their own. Admin accounts are
 // never created through public registration.
@@ -284,6 +285,23 @@ exports.login = async (req, res) => {
       return res.status(403).json({ error: 'This account is not active. Please contact your organization admin.' });
     }
 
+    if (!user.role || !isValidObjectId(user.role)) {
+      return res.status(400).json({
+        error: 'Your account has a missing or invalid role. Please contact an administrator.'
+      });
+    }
+
+    const userRole = await Role.findOne({ _id: user.role });
+
+    if (
+      !userRole ||
+      typeof userRole.name !== 'string' ||
+      !userRole.name.trim()
+    ) {
+      return res.status(400).json({
+        error: 'Your account has a missing or invalid role. Please contact an administrator.'
+      });
+    }
     user.failedLoginAttempts = 0;
     await user.save();
 
@@ -299,8 +317,6 @@ exports.login = async (req, res) => {
     const timeDifference = currentDate.getTime() - lastChangeDate.getTime();
     const daysSinceLastChange = Math.floor(timeDifference / (1000 * 60 * 60 * 24));
     const daysRemaining = 90 - daysSinceLastChange;
-
-    const userRole = await Role.findOne({ _id: user.role });
 
     const userResponse = {
       id: user._id,
@@ -330,8 +346,8 @@ exports.login = async (req, res) => {
  * @swagger
  * /api/v1/auth/send-pin:
  *   post:
- *     summary: Send OTP for email verification
- *     description: Generates an OTP and sends it to the user's email for verification.
+ *     summary: Request OTP for email verification
+ *     description: OTP issuance is temporarily disabled. No OTP is generated or sent.
  *     tags:
  *       - Authentication
  *     requestBody:
@@ -345,16 +361,14 @@ exports.login = async (req, res) => {
  *                 type: string
  *                 example: johndoe@example.com
  *     responses:
- *       200:
- *         description: OTP sent to your email address.
- *       400:
- *         description: Bad request. Email is required.
- *       500:
- *         description: Internal server error. Error processing the request.
+ *       503:
+ *         description: OTP issuance is temporarily unavailable.
  */
 exports.sendOTP = async (req, res) => {
-    // Temporary bypass for OTP
-    return res.status(200).json({ message: 'OTP functionality is temporarily disabled for testing.' });
+    // OTP issuance is temporarily disabled.
+    return res.status(503).json({
+        error: 'OTP issuance is temporarily unavailable'
+    });
 
     // Original OTP logic (inactive due to the testing )
   const { email } = req.body;
@@ -398,7 +412,7 @@ exports.sendOTP = async (req, res) => {
  * /api/v1/auth/verify-pin:
  *   post:
  *     summary: Verify OTP
- *     description: Verifies the OTP sent to the user's email address.
+ *     description: Verifies and consumes a valid six-digit OTP associated with the supplied email address. OTPs expire after five minutes.
  *     tags:
  *       - Authentication
  *     requestBody:
@@ -407,44 +421,52 @@ exports.sendOTP = async (req, res) => {
  *         application/json:
  *           schema:
  *             type: object
+ *             required:
+ *               - email
+ *               - otp
  *             properties:
  *               email:
  *                 type: string
+ *                 format: email
  *                 example: johndoe@example.com
  *               otp:
  *                 type: string
- *                 example: 123456
+ *                 pattern: '^[0-9]{6}$'
+ *                 example: '123456'
  *     responses:
  *       200:
  *         description: OTP verified successfully.
  *       400:
- *         description: Bad request. Email and OTP are required or invalid/expired OTP.
+ *         description: Missing or invalid email or OTP, or invalid or expired OTP record.
  *       500:
  *         description: Internal server error. Error processing the request.
  */
 exports.verifyOTP = async (req, res) => {
-    // Temporary bypass for OTP verification
-    return res.status(200).json({ message: 'OTP verification bypassed for testing.' });
-
-    // Original OTP verification logic (inactive due to testing)
   const { email, otp } = req.body;
 
   if (!email || !otp) {
     return res.status(400).json({ error: 'Email and OTP are required' });
   }
 
-  try {
-    // Find the OTP record in the database
-    const otpRecord = await OTP.findOne({ email, otp });
+  if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Invalid email format' });
+  }
 
-    // If no record is found, OTP is invalid or expired
+  if (typeof otp !== 'string' || !/^[0-9]{6}$/.test(otp)) {
+    return res.status(400).json({ error: 'OTP must be a six-digit string' });
+  }
+
+  try {
+    const cutoff = new Date(Date.now() - 5 * 60 * 1000);
+    const otpRecord = await OTP.findOneAndDelete({
+      email,
+      otp,
+      createdAt: { $gt: cutoff }
+    });
+
     if (!otpRecord) {
       return res.status(400).json({ error: 'Invalid or expired OTP' });
     }
-
-    // Remove the OTP entry after successful verification
-    await OTP.deleteOne({ _id: otpRecord._id });
-
     res.status(200).json({ message: 'OTP verified successfully' });
   } catch (error) {
     console.error('Error verifying OTP:', error);

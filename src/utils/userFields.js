@@ -9,6 +9,10 @@ const USER_PUBLIC_FIELDS = '_id fullname role';
 // Admins, for staff in their own organisation: contact and staff details.
 const USER_ADMIN_LIST_FIELDS = '_id fullname email phone role organization approvalStatus assignedPatients created_at updated_at';
 
+// Admins, for people waiting for approval. They are not members yet, so
+// phone numbers and assigned patients are left out.
+const USER_PENDING_LIST_FIELDS = '_id fullname email role organization approvalStatus created_at updated_at';
+
 // Picks the right list for the caller.
 function userListFields(isAdmin) {
   return isAdmin ? USER_ADMIN_LIST_FIELDS : USER_PUBLIC_FIELDS;
@@ -28,6 +32,7 @@ function assignedPatientsInScope(select, orgIds) {
 module.exports = {
   USER_PUBLIC_FIELDS,
   USER_ADMIN_LIST_FIELDS,
+  USER_PENDING_LIST_FIELDS,
   userListFields,
   assignedPatientsInScope,
 };

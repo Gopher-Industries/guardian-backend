@@ -24,7 +24,6 @@ describe('Role and approval authorisation', function () {
   app.use(express.json());
   app.use('/api/v1/auth', authRouter);
 
-  let mongo;
   let admin;
   let nurse;
   let noRole;
@@ -112,11 +111,7 @@ describe('Role and approval authorisation', function () {
 
   after(async () => {
     if (approvalLayer) approvalLayer.handle = originalHandler;
-    try {
-      await mongoose.disconnect();
-    } finally {
-      if (mongo) await mongo.stop();
-    }
+    await disconnectTestDb();
   });
 
   async function checkRole(roles, user) {

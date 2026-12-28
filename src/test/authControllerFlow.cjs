@@ -54,25 +54,54 @@ describe('auth controller flow', function () {
   });
   after(disconnectTestDb);
 
-  it('covers registration validation branches and no-role success path', async () => {
+  it('rejects invalid registration details and defaults omitted role to caretaker', async () => {
     let res = makeRes();
     await userController.registerUser({ body: {} }, res);
     expect(res.statusCode).to.equal(400);
 
     res = makeRes();
-    await userController.registerUser({ body: { fullname: 'Bad Email', email: 'bad-email', password: DEFAULT_PASSWORD } }, res);
+    await userController.registerUser({
+      body: {
+        fullname: 'Bad Email',
+        email: 'bad-email',
+        password: DEFAULT_PASSWORD,
+        role: 'nurse'
+      }
+    }, res);
     expect(res.statusCode).to.equal(400);
+    expect(res.body.error).to.equal('Invalid email format.');
 
     res = makeRes();
-    await userController.registerUser({ body: { fullname: 'Short Password', email: 'short@example.com', password: '123' } }, res);
+    await userController.registerUser({
+      body: {
+        fullname: 'Short Password',
+        email: 'short@example.com',
+        password: '123',
+        role: 'nurse'
+      }
+    }, res);
     expect(res.statusCode).to.equal(400);
+    expect(res.body.error).to.equal(
+      'Password must be at least 6 characters long.'
+    );
 
     res = makeRes();
-    await userController.registerUser({ body: { fullname: 'No Role User', email: 'norole@example.com', password: DEFAULT_PASSWORD } }, res);
+    await userController.registerUser({
+      body: {
+        fullname: 'No Role User',
+        email: 'norole@example.com',
+        password: DEFAULT_PASSWORD
+      }
+    }, res);
     expect(res.statusCode).to.equal(201);
-    expect(res.body.user.email).to.equal('norole@example.com');
-  });
+    expect(res.body.user.role).to.equal('caretaker');
 
+    const savedUser = await User.findOne({
+      email: 'norole@example.com'
+    }).populate('role');
+
+    expect(savedUser.role.name).to.equal('caretaker');
+});
   it('covers login missing user, locked account and password-expiry reminder paths', async () => {
     let res = makeRes();
     await userController.login({ body: { email: 'missing@example.com', password: DEFAULT_PASSWORD } }, res);
@@ -107,15 +136,30 @@ describe('auth controller flow', function () {
     expect(res.body.passwordExpiryReminder).to.be.a('string');
     expect(res.body.user.twoFactorRequired).to.equal(true);
   });
+  it('reports OTP issuance as temporarily unavailable', async () => {
+    const res = makeRes();
 
-  it('covers temporary OTP bypass endpoints', async () => {
-    let res = makeRes();
-    await userController.sendOTP({ body: { email: 'anyone@example.com' } }, res);
-    expect(res.statusCode).to.equal(200);
+    await userController.sendOTP({
+      body: { email: 'anyone@example.com' },
+    }, res);
 
-    res = makeRes();
-    await userController.verifyOTP({ body: { email: 'anyone@example.com', otp: '123456' } }, res);
-    expect(res.statusCode).to.equal(200);
+    expect(res.statusCode).to.equal(503);
+    expect(res.body.error).to.equal(
+      'OTP issuance is temporarily unavailable'
+    );
+  });
+  it('rejects OTP verification when no valid OTP exists', async () => {
+    const res = makeRes();
+
+    await userController.verifyOTP({
+      body: {
+        email: 'anyone@example.com',
+        otp: '123456',
+      },
+    }, res);
+
+    expect(res.statusCode).to.equal(400);
+    expect(res.body.error).to.equal('Invalid or expired OTP');
   });
 
   it('covers change-password validation, wrong old password and success branches', async () => {

@@ -4,8 +4,8 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const Role = require('../models/Role');
 const { ensureUserWithRole } = require('../services/userService');
-const { findAdminOrg, addUserToOrgStaff, removeUserFromOrgStaff } = require('../services/orgService');
-const { USER_ADMIN_LIST_FIELDS } = require('../utils/userFields');
+const { findAdminOrg, listAdminOrgIds, addUserToOrgStaff, removeUserFromOrgStaff } = require('../services/orgService');
+const { USER_ADMIN_LIST_FIELDS, USER_PENDING_LIST_FIELDS } = require('../utils/userFields');
 const { keepPatientIdsInOrgs } = require('../utils/patientScope');
 
 /**
@@ -307,187 +307,146 @@ exports.deactivateStaff = async (req, res) => {
 
 /* ---------------------------------------------------------------------- */
 
-exports.getPendingStaffRegistrations = async (req, res) => {
+// People who need an admin's approval before they count as members.
+const APPROVAL_ROLES = ['nurse', 'caretaker'];
+const MAX_REASON_LENGTH = 500;
+
+async function findApprovalRoleIds() {
+  const roles = await Role.find({ name: { $in: APPROVAL_ROLES } }).select('_id').lean();
+  return roles.map((role) => role._id);
+}
+
+// Whole number from the query string, kept between min and max.
+function toWholeNumber(value, fallback, min, max) {
+  const number = Number.parseInt(value, 10);
+  if (Number.isNaN(number)) return fallback;
+  return Math.min(max, Math.max(min, number));
+}
+
+// Nurses and caretakers waiting for approval in the admin's organisations.
+exports.listPendingStaff = async (req, res) => {
   try {
     const { orgId } = req.query;
+    if (orgId && !mongoose.isObjectIdOrHexString(orgId)) {
+      return res.status(400).json({ message: 'Invalid organization ID' });
+    }
 
-    const org = await findAdminOrg(req.user._id, orgId);
-    if (!org) {
+    const orgIds = await listAdminOrgIds(req.user._id, orgId);
+    if (orgIds.length === 0) {
       return res.status(404).json({ message: 'Organization not found for admin' });
     }
 
-    const roles = await Role.find({ name: { $in: ['nurse', 'caretaker'] } }).lean();
-    const roleIds = roles.map(role => role._id);
-
-    const pendingUsers = await User.find({
-      role: { $in: roleIds },
-      organization: org._id,
+    const page = toWholeNumber(req.query.page, 1, 1, 100000);
+    const limit = toWholeNumber(req.query.limit, 100, 1, 100);
+    const filter = {
+      organization: { $in: orgIds },
+      role: { $in: await findApprovalRoleIds() },
       approvalStatus: 'pending'
-    })
-      .select(USER_ADMIN_LIST_FIELDS)
-      .populate('role', 'name')
-      .populate('organization', 'name')
-      .sort({ created_at: -1 })
-      .lean();
+    };
 
-    res.status(200).json({
-      organization: { _id: org._id, name: org.name },
-      total: pendingUsers.length,
-      pendingUsers
+    const [staff, total] = await Promise.all([
+      User.find(filter)
+        .select(USER_PENDING_LIST_FIELDS)
+        .populate('role', 'name')
+        .populate('organization', 'name')
+        .sort({ created_at: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      User.countDocuments(filter)
+    ]);
+
+    return res.status(200).json({
+      staff,
+      pagination: { total, page, pages: Math.ceil(total / limit), limit }
     });
   } catch (error) {
-    res.status(500).json({
-      message: 'Error fetching pending staff registrations',
-      details: error.message
-    });
+    console.error('Error listing pending staff:', error);
+    return res.status(500).json({ message: 'Error listing pending staff' });
   }
 };
 
 /* ---------------------------------------------------------------------- */
 
-exports.approveStaff = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { orgId } = req.query;
+// Rejects a pending request. Runs after verifyApprovalScope, which checks that
+// the person is in one of the admin's organisations. Approving uses
+// userController.approveUser, so there is only one approval path.
+exports.updatePendingStaffStatus = async (req, res) => {
+  const scope = req.approvalScope;
+  if (!scope) {
+    return res.status(403).json({ error: 'Approval scope is required' });
+  }
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid user id' });
-    }
+  const { action, reason } = req.body || {};
+  if (action !== 'reject') {
+    return res.status(400).json({ error: 'action must be "reject"' });
+  }
 
-    const org = await findAdminOrg(req.user._id, orgId);
-    if (!org) {
-      return res.status(404).json({ message: 'Organization not found for admin' });
-    }
-
-    const user = await User.findById(id).populate('role', 'name');
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    const roleName = user.role?.name?.toLowerCase();
-    if (!['nurse', 'caretaker'].includes(roleName)) {
-      return res.status(400).json({
-        message: 'Only nurse or caretaker accounts can be approved'
-      });
-    }
-
-    if (!user.organization || String(user.organization) !== String(org._id)) {
-      return res.status(403).json({
-        message: 'User does not belong to this organization'
-      });
-    }
-
-    user.approvalStatus = 'approved';
-    user.approvedBy = req.user._id;
-    user.approvedAt = new Date();
-    user.rejectedBy = null;
-    user.rejectedAt = null;
-    user.rejectionReason = '';
-    user.deactivatedBy = null;
-    user.deactivatedAt = null;
-
-    await user.save();
-
-    // Approved nurse and caretaker accounts are added to the organization's active staff list
-    if (roleName === 'nurse' || roleName === 'caretaker') {
-      await addUserToOrgStaff(org._id, user._id);
-    }
-
-    res.status(200).json({
-      message: `${roleName} request approved successfully`,
-      user: {
-        _id: user._id,
-        fullname: user.fullname,
-        email: user.email,
-        organization: user.organization,
-        approvalStatus: user.approvalStatus
-      }
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: 'Error approving staff request',
-      details: error.message
+  const rejectionReason = typeof reason === 'string' ? reason.trim() : '';
+  if (!rejectionReason) {
+    return res.status(400).json({ error: 'A reason is required to reject a request' });
+  }
+  if (rejectionReason.length > MAX_REASON_LENGTH) {
+    return res.status(400).json({
+      error: `The reason must be ${MAX_REASON_LENGTH} characters or fewer`
     });
   }
-};
 
-/* ---------------------------------------------------------------------- */
-
-exports.rejectOrDeactivateStaff = async (req, res) => {
   try {
-    const { id } = req.params;
-    const { orgId } = req.query;
-    const { action, reason } = req.body;
+    const now = new Date();
+    // The checks are part of the update, so a request that was approved or
+    // moved to another organisation in the meantime is left alone.
+    const user = await User.findOneAndUpdate(
+      {
+        _id: scope.targetId,
+        organization: scope.organizationId,
+        role: { $in: await findApprovalRoleIds() },
+        approvalStatus: 'pending'
+      },
+      {
+        $set: {
+          approvalStatus: 'rejected',
+          rejectedBy: scope.approverId,
+          rejectedAt: now,
+          rejectionReason,
+          updated_at: now
+        }
+      },
+      { new: true, runValidators: true }
+    ).select('fullname email approvalStatus rejectedBy rejectedAt rejectionReason');
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid user id' });
-    }
-
-    if (!['reject', 'deactivate'].includes(action)) {
-      return res.status(400).json({
-        message: 'action must be either "reject" or "deactivate"'
-      });
-    }
-
-    const org = await findAdminOrg(req.user._id, orgId);
-    if (!org) {
-      return res.status(404).json({ message: 'Organization not found for admin' });
-    }
-
-    const user = await User.findById(id).populate('role', 'name');
     if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
+      const target = await User.findOne({
+        _id: scope.targetId,
+        organization: scope.organizationId
+      })
+        .select('role')
+        .populate('role', 'name')
+        .lean();
 
-    const roleName = user.role?.name?.toLowerCase();
-    if (!['nurse', 'caretaker'].includes(roleName)) {
-      return res.status(400).json({
-        message: 'Only nurse or caretaker accounts can be updated'
-      });
-    }
-
-    if (!user.organization || String(user.organization) !== String(org._id)) {
-      return res.status(403).json({
-        message: 'User does not belong to this organization'
-      });
-    }
-
-    if (action === 'reject') {
-      user.approvalStatus = 'rejected';
-      user.rejectedBy = req.user._id;
-      user.rejectedAt = new Date();
-      user.rejectionReason = reason || '';
-      user.approvedBy = null;
-      user.approvedAt = null;
-    }
-
-    if (action === 'deactivate') {
-      user.approvalStatus = 'deactivated';
-      user.deactivatedBy = req.user._id;
-      user.deactivatedAt = new Date();
-
-      // Deactivated nurses are removed from the active organization staff list
-      if (roleName === 'nurse') {
-        await removeUserFromOrgStaff(org._id, user._id);
+      if (!target) {
+        return res.status(404).json({ error: 'User not found in approval scope' });
       }
+      if (!APPROVAL_ROLES.includes(target.role?.name?.toLowerCase())) {
+        return res.status(400).json({ error: 'Only nurse or caretaker requests can be rejected' });
+      }
+      return res.status(400).json({ error: 'User is not pending' });
     }
 
-    await user.save();
-
-    res.status(200).json({
-      message: `${roleName} account ${action}ed successfully`,
+    return res.status(200).json({
+      message: 'Request rejected',
       user: {
-        _id: user._id,
+        id: user._id,
         fullname: user.fullname,
         email: user.email,
-        organization: user.organization,
-        approvalStatus: user.approvalStatus
+        approvalStatus: user.approvalStatus,
+        rejectedBy: user.rejectedBy,
+        rejectedAt: user.rejectedAt,
+        rejectionReason: user.rejectionReason
       }
     });
   } catch (error) {
-    res.status(500).json({
-      message: 'Error updating staff approval status',
-      details: error.message
-    });
+    console.error('Error rejecting staff request:', error);
+    return res.status(500).json({ error: 'Failed to reject the request' });
   }
 };
