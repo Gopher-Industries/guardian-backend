@@ -83,9 +83,14 @@ describe('Patient billing organisation authorisation', function () {
     }
   });
 
+  it('accepts the login token shape for an approved administrator', async () => {
+    const login = jwt.sign({ _id: admin.id, email: admin.email }, process.env.JWT_SECRET, { expiresIn: '24h' });
+    assert.equal((await request('get', address(orgA), 'Bearer ' + login)).status, 200);
+  });
+
   it('rejects expired tokens and stale admin role claims', async () => {
     const expired = jwt.sign({ _id: admin.id }, process.env.JWT_SECRET, { expiresIn: -1 });
-    const stale = jwt.sign({ _id: nurse.id, role: 'admin' }, process.env.JWT_SECRET);
+    const stale = jwt.sign({ _id: nurse.id, email: nurse.email, role: 'admin' }, process.env.JWT_SECRET);
     assert.equal((await request('get', base, 'Bearer ' + expired)).status, 401);
     assert.equal((await request('get', base, 'Bearer ' + stale)).status, 403);
   });
@@ -173,4 +178,20 @@ describe('Patient billing organisation authorisation', function () {
     assert.equal((await request('delete', path, admin)).status, 200);
     assert.equal((await request('get', path, admin)).status, 404);
   });
+
+  for (const [method, operation] of [
+    ['get', 'list'], ['get', 'detail'], ['post', 'create'], ['put', 'update'], ['delete', 'delete']
+  ]) {
+    it(`rejects a password-reset token for billing ${operation}`, async () => {
+      const reset = jwt.sign({ _id: admin.id }, process.env.JWT_SECRET, { expiresIn: '15m' });
+      const collection = operation === 'list' || operation === 'create';
+      const path = address(orgA, collection ? null : billingA._id);
+      const payload = method === 'post' ? invoice(patientA._id)
+        : method === 'put' ? { amount_owed: 42 } : undefined;
+      const before = await Billing.find().sort('_id').lean();
+      const response = await request(method, path, 'Bearer ' + reset, payload);
+      assert.equal(response.status, 401);
+      assert.deepEqual(await Billing.find().sort('_id').lean(), before);
+    });
+  }
 });

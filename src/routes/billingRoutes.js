@@ -11,7 +11,15 @@ const {
   requireBillingOrganization
 } = require('../controllers/billingController');
 
-router.use(verifyToken, verifyRole('admin'), requireBillingOrganization);
+// Login and registration tokens include email. Password-reset tokens carry only _id.
+function requireBillingSession(req, res, next) {
+  if (typeof req.user?.email !== 'string' || !req.user.email.trim()) {
+    return res.status(401).json({ message: 'Access denied. Login required.' });
+  }
+  return next();
+}
+
+router.use(verifyToken, requireBillingSession, verifyRole('admin'), requireBillingOrganization);
 
 /**
  * @swagger
